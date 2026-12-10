@@ -1,0 +1,27 @@
+name: Infra
+
+on:
+  push:
+    branches: [main]
+    paths: ['infra/**', 'collector/*.sh', '.github/workflows/infra.yml']
+  pull_request:
+    paths: ['infra/**', 'collector/*.sh', '.github/workflows/infra.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  bicep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Lint and build Bicep
+        run: |
+          az bicep install
+          az bicep lint --file infra/main.bicep
+          az bicep lint --file infra/modules/sharedStorageAccess.bicep
+          az bicep build --file infra/main.bicep --stdout >/dev/null
+      - name: Check shell scripts
+        run: |
+          bash -n infra/*.sh collector/package.sh
+          shellcheck -S warning infra/*.sh collector/package.sh

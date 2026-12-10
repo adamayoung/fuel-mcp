@@ -4,7 +4,7 @@ import { stationTools } from './station.js';
 import { statusTools } from './status.js';
 import type { ToolModule } from './types.js';
 
-/** Every tool module, in README order (test/readme.test.ts checks it). */
+/** Every tool module, in README order (kept by hand: nothing checks it). */
 export const defaultToolModules: readonly ToolModule[] = [
   pricesTools,
   stationTools,

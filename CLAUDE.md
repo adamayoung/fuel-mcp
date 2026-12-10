@@ -5,18 +5,27 @@ Streamable HTTP transport, plus a timer-triggered Azure Function (the collector)
 Finder and records price history. TypeScript, ESM, Node >= 22, `@modelcontextprotocol/sdk`,
 Express 5, zod 4, vitest, `@azure/data-tables`, `@azure/storage-blob`, `@azure/functions` v4.
 Modelled on `adamayoung/tv-mcp` (auth, audit, infra). `README.md` has the user docs,
-`docs/deploy.md` the Azure setup, `docs/fuel-finder-api.md` the upstream quirks.
+`docs/architecture.md` how the pieces fit, `docs/deploy.md` the Azure setup,
+`docs/operations.md` the runbook and known gotchas, `docs/fuel-finder-api.md` the upstream quirks.
 
 ## Commands
 
 ```sh
 npm ci
 npm run check        # typecheck + lint + format:check + tests. THE gate: run before every commit/PR
-npm run format       # prettier --write
+npm test             # vitest only; `npx vitest run test/tools` for one area
+npm run format       # prettier --write (format:check fails otherwise)
 npm run dev          # tsx watch src/index.ts on 0.0.0.0:3000
 npm run build        # tsc -> dist/ and the collector bundle -> collector/dist/
 collector/package.sh # the collector's deployment zip
 ```
+
+CI (`.github/workflows/ci.yml`, workflow `CI`) runs check + build on Node 22 and 24, checks the
+collector bundle registers its `collect` timer, and builds and starts the Docker image
+(`/healthz` must report the commit). `infra.yml` lints Bicep and the shell scripts when they
+change. `deploy.yml` runs after CI passes on `main`: pushes `ghcr.io/adamayoung/fuel-mcp:<sha>`,
+zip-deploys the collector and points the web app at the image. Merging to `main` is a production
+deploy.
 
 ## Non-negotiable rules
 
@@ -27,19 +36,23 @@ collector/package.sh # the collector's deployment zip
    `SIGN_IN_PASSPHRASE`, `OAUTH_TOKEN_KEY`. Fuel Finder's and Azure's error text is never passed
    through (`FuelFinderError`, `StorageError` carry our words). `no-console` is a lint error.
 3. **`HOME_LOCATION` is personal.** Never in a tool result (answers say "home"), log line,
-   audit line, test fixture or commit. The repo is public: use placeholders.
+   audit line, test fixture or commit. The repo is public: use placeholders (`TT1 1AA`,
+   `fuel.example.com`), never a real postcode, domain, email or Azure resource id.
 4. **Fair Use display rules.** Rank only by price, then price freshness, then distance (never brand). Never hide or alter prices or
    timestamps: show `priceLastUpdated` and `priceChangeEffective` verbatim. Every answer carries
    `envelope()` (`asOf`, `attribution`, `reportDiscrepancyUrl`).
 5. **Defensive parsing.** Fuel Finder has broken its schema before. `src/fuel/upstream.ts`
    schemas make everything but `node_id` optional and pass unknown keys; records are parsed one
-   by one. Prices go through `normalisePpl`. A full load with zero stations is an error, never an
-   empty country.
+   by one. Prices go through `normalisePpl`. A full load with zero stations or zero prices is an
+   error, never an empty country.
 6. **History is change-only and idempotent.** Table keys are `PartitionKey = station id`,
-   `RowKey = fuel|effective timestamp`, so replaying an overlap window rewrites the same rows.
-   History is written before the snapshot.
+   `RowKey = fuel|effective instant (UTC ISO)`, so replaying an overlap window rewrites the same
+   rows. Fuel codes must match `FUEL_CODE` to be stored. History is written before the snapshot.
 7. **Tests make no live calls.** `test/fuel/fakeFuelFinder.ts`, `test/fixtures.ts` (postcodes.io
-   fake) and `test/memoryStores.ts` stand in for everything.
+   fake, `makeSnapshot()`) and `test/memoryStores.ts` stand in for everything.
+8. **GitHub never grants roles.** The deploy identity has Website Contributor on the two sites
+   and nothing else. Role assignments and Key Vault writes happen only in `infra/setup.sh`, run
+   by an Owner on their own machine. Don't add infra steps to `deploy.yml`.
 
 ## Layout
 
@@ -53,10 +66,38 @@ src/collector/   collect.ts (one run: pull, diff, history, daily stats, snapshot
 src/storage/     types.ts (SnapshotStore, HistoryStore), azure.ts (Blob + Table, managed
                  identity), file.ts (local snapshot file), config.ts (shared env parsing)
 src/location/    postcodes.ts (postcodes.io: postcode, outcode, place -> lat/lon, cached a day)
-src/tools/       prices.ts, station.ts, history.ts, status.ts, shared.ts (location, envelope)
+src/tools/       prices.ts, station.ts, history.ts, status.ts, shared.ts (location, envelope,
+                 priceView, inputs), result.ts (READ_ONLY, runTool, jsonResult), index.ts
+src/mcp/         server.ts (SERVER_INSTRUCTIONS; rate limit + audit wrapper), context.ts
 src/auth, oauth  passphrase sign-in on the tv-mcp stateless OAuth server
+src/http/app.ts  Express: /healthz (liveness + revision), /healthz/data (503 when data > 20 min
+                 old; the uptime alert), POST /mcp
 infra/           main.bicep (+ modules/sharedStorageAccess.bicep), setup.sh, custom-domain.sh
+test/            mirrors src; test/tools/harness.ts connects an MCP client in memory
 ```
+
+## How tools are built
+
+- `server.registerTool('verb_noun', { title, description, inputSchema, annotations: READ_ONLY })`.
+  The description says what it answers with example questions and which sibling tool to use
+  instead. Reuse `locationInput`, `fuelInput`, `radiusInput` from `src/tools/shared.ts`;
+  `.describe()` and bound every field.
+- Body is `runTool(context, name, async () => ...)` returning `jsonResult(data, details)`. Throw
+  `ToolInputError('invalid' | 'not_found', ...)` for bad input; `runTool` maps every other
+  error to our own words. Audit `details` are counts, never places or station ids.
+- Read data with `context.fuel.data()` (the snapshot) and `context.history`; places with
+  `resolveLocation()` and show them with `locationView()`. Prices go out through `priceView()`,
+  answers spread `envelope()`.
+- If the server's abilities change, update `SERVER_INSTRUCTIONS` and the README tools table.
+- The `add-mcp-tool` skill has the full checklist.
+
+## Style
+
+- Prettier (single quotes, 100 cols) and typescript-eslint type-checked rules. `import type` for
+  type-only imports and `.js` extensions on relative imports (NodeNext).
+- `strict` + `noUncheckedIndexedAccess`: handle `undefined` from indexing instead of using `!`.
+- Short doc comments explain why, not what. User-facing text is plain British English.
+- TypeScript is pinned to `~6.0` because typescript-eslint doesn't support 7 yet. Don't bump it.
 
 ## Hosting
 
@@ -65,7 +106,12 @@ infra/           main.bicep (+ modules/sharedStorageAccess.bicep), setup.sh, cus
   (in `rg-mcp-shared`). This repo's container is `fuel`, tables `fuelPriceChanges` and
   `fuelDailyStats`; the identities have data roles on those only. Change the plan or account there.
 - Everything else is in `rg-fuel-mcp`, created by `infra/setup.sh`. Deploy only ships code.
+- Re-running `setup.sh` needs `PLAN_ID` and `CUSTOM_DOMAIN` set, or `PUBLIC_URL` reverts to the
+  azurewebsites host and every client's sign-in breaks. See `docs/operations.md`.
+- Cloud sandboxes can't reach the custom domain or the Fuel Finder developer portal (403). Check
+  production through a connected MCP client or from the owner's machine.
 
 ## Workflow
 
 Branch, PR against `main`, squash-merge once CI is green. `npm run check` before every push.
+The `ship-pr` skill covers PR to production; `fuel-ops` covers diagnosing the live service.

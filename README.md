@@ -55,6 +55,11 @@ names (petrol, diesel, super unleaded); the default is `DEFAULT_FUEL` (E10).
 Every answer carries `asOf`, the licence `attribution` and a `reportDiscrepancyUrl`, as the Fuel
 Finder Fair Use Policy asks. Results are ranked by price and distance only.
 
+## Developing
+
+[docs/architecture.md](docs/architecture.md) explains how the collector and server fit together.
+`CLAUDE.md` has the rules for changes (also read by Claude Code, with skills in `.claude/skills/`).
+
 ## Running locally
 
 ```sh
@@ -66,6 +71,6 @@ npm run check          # typecheck, lint, format, tests
 
 ## Deploying
 
-See [docs/deploy.md](docs/deploy.md). In short: the shared App Service plan and storage account
+See [docs/deploy.md](docs/deploy.md), and [docs/operations.md](docs/operations.md) for running it. In short: the shared App Service plan and storage account
 come from `adamayoung/mcp-platform`; `infra/setup.sh` (run once as an Owner) creates the rest;
 merging to `main` ships the container and the collector.

@@ -31,8 +31,8 @@ export const pricesTools: ToolModule = {
         title: 'Cheapest fuel nearby',
         description:
           'Find the cheapest forecourts for one fuel near a place, ranked by price, then the freshest price, then distance. ' +
-          'Answers "where is the cheapest diesel near me?" or "cheapest petrol in York". With no ' +
-          "location it uses the server's home location. Each result shows how it compares with the " +
+          'Answers "where is the cheapest diesel near me?" (pass the user\'s location) or "cheapest ' +
+          'petrol in York". Each result shows how it compares with the ' +
           'local median. Use list_nearby_stations for every station nearby, get_area_prices for ' +
           'whether a price is good.',
         inputSchema: {
@@ -112,7 +112,6 @@ export const pricesTools: ToolModule = {
               results: results.length,
               compared: priced.length,
               fuel,
-              home: location.source === 'home',
             },
           );
         }),
@@ -153,7 +152,7 @@ export const pricesTools: ToolModule = {
               stations,
               ...envelope(context, data),
             },
-            { results: stations.length, inRadius: near.length, home: location.source === 'home' },
+            { results: stations.length, inRadius: near.length },
           );
         }),
     );
@@ -235,7 +234,7 @@ export const pricesTools: ToolModule = {
                 : {}),
               ...envelope(context, data),
             },
-            { fuels: fuels.length, inRadius: near.length, home: location.source === 'home' },
+            { fuels: fuels.length, inRadius: near.length },
           );
         }),
     );

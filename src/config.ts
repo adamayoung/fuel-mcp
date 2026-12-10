@@ -42,9 +42,6 @@ const EnvSchema = z.object({
   SIGN_IN_PASSPHRASE: z.string().min(12, 'at least 12 characters').max(1024),
   // Fuel when a tool call doesn't name one: a code (E10) or a name (petrol, diesel).
   DEFAULT_FUEL: z.string().trim().min(1).default('E10'),
-  // Where "near me" is when a call gives no location: a postcode, outcode, place or "lat,lon".
-  // Personal data: set it in the app settings, never in the repo.
-  HOME_LOCATION: z.string().trim().max(100).optional(),
   // Local runs without Azure: read the snapshot from this file instead of Blob storage.
   SNAPSHOT_FILE: z.string().trim().min(1).optional(),
   ...StorageEnv.partial({ STORAGE_ACCOUNT: true }).shape,
@@ -89,8 +86,6 @@ export interface Config {
   readonly passphrase: string;
   /** Fuel code used when a call names none. */
   readonly defaultFuel: string;
-  /** HOME_LOCATION: personal, never logged. */
-  readonly homeLocation?: string;
   /** Where the snapshot and history live, or a local file for development. */
   readonly data: { readonly storage: StorageSettings } | { readonly snapshotFile: string };
 }
@@ -115,7 +110,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oauth: oauthConfig(e),
     passphrase: passphrase(e.SIGN_IN_PASSPHRASE),
     defaultFuel: defaultFuel(e.DEFAULT_FUEL),
-    homeLocation: e.HOME_LOCATION,
     data: dataSource(e),
   };
 }

@@ -32,10 +32,6 @@ param customDomain string = ''
 @description('True once infra/custom-domain.sh has bound customDomain with a certificate. Switches PUBLIC_URL and the uptime test to it.')
 param customDomainBound bool = false
 
-@description('Where "near me" is when a call gives no location: a postcode, town or "lat,lon". Empty: callers must always give a place.')
-@secure() // personal: keeps it out of the deployment history
-param homeLocation string = ''
-
 @description('Fuel used when a call names none: a Fuel Finder code (E10, B7_STANDARD...) or a name (petrol, diesel).')
 param defaultFuel string = 'E10'
 
@@ -235,7 +231,6 @@ resource appSettings 'Microsoft.Web/sites/config@2024-04-01' = {
     OAUTH_TOKEN_KEY: '@Microsoft.KeyVault(VaultName=${vault.name};SecretName=${tokenSecretName})'
     SIGN_IN_PASSPHRASE: '@Microsoft.KeyVault(VaultName=${vault.name};SecretName=${passphraseSecretName})'
     OAUTH_REDIRECT_URIS: oauthRedirectUris
-    HOME_LOCATION: homeLocation
     DEFAULT_FUEL: defaultFuel
     STORAGE_ACCOUNT: sharedStorageAccount
     STORAGE_CONTAINER: storageContainer

@@ -11,14 +11,14 @@ import { createLogger } from '../../src/util/logger.js';
 import { fakePostcodes, makeSnapshot, NOW } from '../fixtures.js';
 import { MemoryHistory } from '../memoryStores.js';
 
-export const HOME = 'TT1 1AA';
+/** A placeholder postcode next to the fixtures' made-up town. */
+export const PLACE = 'TT1 1AA';
 
 export async function connect(
   options: {
     snapshot?: Snapshot | null;
     fuel?: FuelSource;
     now?: number;
-    home?: string | null;
     defaultFuel?: string;
   } = {},
 ) {
@@ -37,10 +37,7 @@ export async function connect(
     fuel,
     history,
     postcodes: new Postcodes({ fetch: postcodes.fetch, logger, now: () => clock.now }),
-    defaults: {
-      fuel: options.defaultFuel ?? 'E10',
-      ...(options.home === null ? {} : { homeLocation: options.home ?? HOME }),
-    },
+    defaults: { fuel: options.defaultFuel ?? 'E10' },
     now: () => clock.now,
     logger,
     client: { auth: 'oauth', id: 'test-client', name: 'Test' },

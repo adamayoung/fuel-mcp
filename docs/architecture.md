@@ -67,15 +67,15 @@ POST /mcp ─> request log ─> ALLOWED_HOSTS ─> bearer auth (sealed OAuth tok
 
 ## Where the rules live
 
-| Rule (CLAUDE.md)       | Enforced in                                                                                      |
-| ---------------------- | ------------------------------------------------------------------------------------------------ |
-| Read-only              | `READ_ONLY` in `src/tools/result.ts`; no write methods on the server's stores                    |
-| Secrets                | `FuelFinderError` / `StorageError` messages; `src/util/logger.ts`; `no-console` lint             |
-| Home location private  | `resolveLocation`, `lookupHome`, `locationView` in `src/tools/shared.ts`; tests assert on `HOME` |
-| Fair Use display       | `envelope()`, `priceView()`, ranking in `src/tools/prices.ts`                                    |
-| Defensive parsing      | `src/fuel/upstream.ts`, `normalisePpl`, the zero-record guards in `collect.ts`                   |
-| History idempotent     | row keys in `collect.ts` and `src/storage/azure.ts`; history before snapshot                     |
-| No live calls in tests | `test/fuel/fakeFuelFinder.ts`, `test/fixtures.ts`, `test/memoryStores.ts`                        |
+| Rule (CLAUDE.md)       | Enforced in                                                                                    |
+| ---------------------- | ---------------------------------------------------------------------------------------------- |
+| Read-only              | `READ_ONLY` in `src/tools/result.ts`; no write methods on the server's stores                  |
+| Secrets                | `FuelFinderError` / `StorageError` messages; `src/util/logger.ts`; `no-console` lint           |
+| No home location       | `resolveLocation` in `src/tools/shared.ts` refuses a call with no place; `SERVER_INSTRUCTIONS` |
+| Fair Use display       | `envelope()`, `priceView()`, ranking in `src/tools/prices.ts`                                  |
+| Defensive parsing      | `src/fuel/upstream.ts`, `normalisePpl`, the zero-record guards in `collect.ts`                 |
+| History idempotent     | row keys in `collect.ts` and `src/storage/azure.ts`; history before snapshot                   |
+| No live calls in tests | `test/fuel/fakeFuelFinder.ts`, `test/fixtures.ts`, `test/memoryStores.ts`                      |
 
 ## Display semantics worth knowing
 
@@ -94,7 +94,8 @@ POST /mcp ─> request log ─> ALLOWED_HOSTS ─> bearer auth (sealed OAuth tok
 
 - `test/tools/harness.ts` `connect()` builds the real MCP server over an in-memory transport with
   `makeSnapshot()` (a made-up town round `CENTRE`), the postcodes.io fake and `MemoryHistory`.
-  `HOME` is a placeholder postcode; assert it never appears in answers or `lines` (the log).
+  `PLACE` is a placeholder postcode next to the fixtures' town; pass it (`{ postcode: PLACE }`)
+  to any tool that needs a place, since the server has no home location.
 - `test/fuel/collect.test.ts` drives `collect()` against `fakeFuelFinder()` and
   `MemorySnapshots` / `MemoryHistory`, with a fake clock for full / incremental / daily stats.
 - `NOW` in `test/fixtures.ts` is fixed (2026-12-09 12:00 UTC); pass `now` to move time.

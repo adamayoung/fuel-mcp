@@ -3,7 +3,7 @@
 # to the Azure CLI as an Owner of the subscription and to the GitHub CLI as a repo admin:
 #
 #   PLAN_ID=/subscriptions/.../resourceGroups/<rg>/providers/Microsoft.Web/serverfarms/<plan> \
-#   CUSTOM_DOMAIN=fuel.example.com HOME_LOCATION="<postcode>" ALERT_EMAIL=you@example.com \
+#   CUSTOM_DOMAIN=fuel.example.com ALERT_EMAIL=you@example.com \
 #     ./infra/setup.sh
 #
 # Needs the shared storage account from adamayoung/mcp-platform (with this app's "fuel"
@@ -29,8 +29,8 @@
 #   5. creates the GitHub "production" environment (main branch only) and sets the repo
 #      secrets and variables the Deploy workflow reads
 #
-# Safe to re-run. A re-run keeps the image CI last deployed, and keeps HOME_LOCATION,
-# DEFAULT_FUEL and OAUTH_REDIRECT_URIS when they aren't set in the environment. Once the custom
+# Safe to re-run. A re-run keeps the image CI last deployed, and keeps DEFAULT_FUEL
+# and OAUTH_REDIRECT_URIS when they aren't set in the environment. Once the custom
 # domain is bound (infra/custom-domain.sh), re-run it to switch PUBLIC_URL and the uptime test.
 set -euo pipefail
 
@@ -126,7 +126,6 @@ if [[ -n "$APP_NAME" ]]; then
   IMAGE="$(az webapp config show -g "$RESOURCE_GROUP" -n "$APP_NAME" --query linuxFxVersion -o tsv)"
   [[ "$IMAGE" == DOCKER\|* ]] && params+=("image=${IMAGE#DOCKER|}")
   setting() { az webapp config appsettings list -g "$RESOURCE_GROUP" -n "$APP_NAME" --query "[?name=='$1'].value | [0]" -o tsv; }
-  HOME_LOCATION="${HOME_LOCATION-$(setting HOME_LOCATION)}"
   DEFAULT_FUEL="${DEFAULT_FUEL-$(setting DEFAULT_FUEL)}"
   OAUTH_REDIRECT_URIS="${OAUTH_REDIRECT_URIS-$(setting OAUTH_REDIRECT_URIS)}"
   if [[ -n "$CUSTOM_DOMAIN" && -n "$(az webapp config hostname list -g "$RESOURCE_GROUP" --webapp-name "$APP_NAME" \
@@ -136,7 +135,7 @@ if [[ -n "$APP_NAME" ]]; then
 else
   params+=("image=ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"$REPO"):latest")
 fi
-params+=("customDomainBound=$BOUND" "homeLocation=${HOME_LOCATION:-}" "defaultFuel=${DEFAULT_FUEL:-E10}"
+params+=("customDomainBound=$BOUND" "defaultFuel=${DEFAULT_FUEL:-E10}"
   "oauthRedirectUris=${OAUTH_REDIRECT_URIS:-}")
 # The uptime alert waits for a deployed app, so a fresh setup doesn't email about a container
 # that hasn't been pushed yet. ENABLE_ALERT=1 forces it on.

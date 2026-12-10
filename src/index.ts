@@ -14,7 +14,6 @@ const server = app.listen(config.port, config.host, () => {
     version: SERVER_VERSION,
     revision: process.env.GIT_SHA,
     hostCheck: config.allowedHosts.length > 0,
-    homeLocation: config.homeLocation !== undefined,
     defaultFuel: config.defaultFuel,
   });
 });

@@ -8,8 +8,6 @@ import type { Logger } from '../util/logger.js';
 export interface Defaults {
   /** Fuel code used when a call names none (DEFAULT_FUEL). */
   readonly fuel: string;
-  /** HOME_LOCATION: used when a call gives no location. Personal: never log or echo it. */
-  readonly homeLocation?: string;
 }
 
 /**

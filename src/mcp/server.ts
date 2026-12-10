@@ -11,7 +11,9 @@ export const SERVER_INSTRUCTIONS =
   'get_cheapest_fuel answers "where is the cheapest fuel near me", list_nearby_stations lists ' +
   'forecourts with all their prices, get_area_prices says whether a price is good locally, ' +
   'get_price_history shows how prices moved, get_station gives one forecourt in full. Places are ' +
-  'a postcode, outcode, town or lat/lon; with none, the server uses its home location. Always ' +
+  'a postcode, outcode, town or lat/lon. This server has no home location: always pass where the ' +
+  "user is, using the user's home or current location if you know it, and ask them if you " +
+  "don't. Always " +
   "pass fuel for the user's car (diesel is B7_STANDARD, petrol E10); the default is E10 petrol. " +
   'Prices are pence per litre as the forecourt reported them: quote when each price was last ' +
   'updated, say the price at the pump is the one that counts, and mention the reportDiscrepancyUrl ' +

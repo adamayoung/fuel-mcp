@@ -6,7 +6,7 @@ description: Add or change a read-only MCP tool in fuel-mcp end to end, from the
 # Add an MCP tool
 
 Use this when adding a tool to one of the modules in `src/tools/`, a new tool module, or a new
-input on an existing tool. Read `CLAUDE.md` first: the read-only, home-location and Fair Use
+input on an existing tool. Read `CLAUDE.md` first: the read-only, no-home-location and Fair Use
 rules there are not optional.
 
 ## 0. Check it fits
@@ -31,11 +31,10 @@ one, and use placeholder postcodes (`TT1 1AA`), never a real one. Cover:
 
 - the result shape (`data`), including `asOf`, `attribution`, `reportDiscrepancyUrl`, and for
   prices `priceLastUpdated`, `priceChangeEffective`, `priceAgeDays` and `stale`;
-- the home path: `location` is the "home" label and `HOME` appears in neither
-  `JSON.stringify(data)` nor `t.lines.join('\n')`;
+- the no-location path: with no postcode or lat/lon the tool refuses and asks for the user's
+  location (the server has no home location);
 - error paths: unknown fuel, unknown station id (`not_found`), lat without lon, outside the UK,
-  no home set (`connect({ home: null })`), data still loading (`connect({ snapshot: null })`),
-  history unavailable;
+  data still loading (`connect({ snapshot: null })`), history unavailable;
 - the audit line (`audits(t.lines)`): counts only, no postcode or station id.
 
 Move time with `connect({ now })`; `NOW` is fixed at 2026-12-09 12:00 UTC.

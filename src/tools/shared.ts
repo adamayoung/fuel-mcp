@@ -5,7 +5,7 @@ import { formatHours, isOpenAt } from '../fuel/hours.js';
 import { STALE_AFTER_MS, type FuelData } from '../fuel/store.js';
 import { londonIso, londonParts, parseInstant } from '../fuel/time.js';
 import type { Price, Station } from '../fuel/types.js';
-import { LocationError, type Place } from '../location/postcodes.js';
+import type { Place } from '../location/postcodes.js';
 import type { ToolContext } from '../mcp/context.js';
 import { ToolInputError } from './result.js';
 
@@ -55,7 +55,8 @@ export const locationInput = {
     .max(60)
     .optional()
     .describe(
-      'A UK postcode ("TT1 1AA"), outcode ("TT1") or town name ("York"). Use this or lat/lon.',
+      'A UK postcode ("TT1 1AA"), outcode ("TT1") or town name ("York"). Use this or lat/lon. ' +
+        'There is no default: for "near me", pass the user\'s home or current location.',
     ),
   lat: z.number().min(49).max(61).optional().describe('Latitude, with lon (e.g. from device GPS).'),
   lon: z.number().min(-9).max(2.5).optional().describe('Longitude, with lat.'),
@@ -68,13 +69,13 @@ export interface LocationArgs {
 }
 
 export interface ResolvedLocation extends Place {
-  /** Where the location came from: what the call sent, or the server's home setting. */
-  source: 'postcode' | 'coordinates' | 'home';
+  /** Where the location came from. */
+  source: 'postcode' | 'coordinates';
 }
 
 /**
- * The place a call is about: lat/lon, then postcode or place, then HOME_LOCATION. The home
- * location is personal, so the answer labels it "home" and never echoes it.
+ * The place a call is about: lat/lon, then postcode or place. The server has no home location:
+ * the assistant passes where the user is.
  */
 export async function resolveLocation(
   context: ToolContext,
@@ -95,47 +96,16 @@ export async function resolveLocation(
   if (args.postcode !== undefined) {
     return { ...(await context.postcodes.lookup(args.postcode)), source: 'postcode' };
   }
-  const home = context.defaults.homeLocation;
-  if (home === undefined) {
-    throw new ToolInputError(
-      'invalid',
-      'No location given and this server has no home location set. Ask the user for a postcode or town, or send lat and lon.',
-    );
-  }
-  const coords = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(home);
-  const place: Place =
-    coords?.[1] !== undefined && coords[2] !== undefined
-      ? { lat: Number(coords[1]), lon: Number(coords[2]), label: 'home' }
-      : await lookupHome(context, home);
-  return { ...place, label: 'home', source: 'home' };
+  throw new ToolInputError(
+    'invalid',
+    "No location given. Send the user's postcode, town or lat and lon: their home or current " +
+      'location if you know it, otherwise ask them.',
+  );
 }
 
-/**
- * Look up HOME_LOCATION. The lookup's own errors quote what was looked up, and the home location
- * is personal, so they are replaced with fixed words.
- */
-async function lookupHome(context: ToolContext, home: string): Promise<Place> {
-  try {
-    return await context.postcodes.lookup(home);
-  } catch (error) {
-    if (error instanceof LocationError && error.kind === 'upstream') {
-      throw new LocationError(
-        'upstream',
-        'The postcode lookup service is not answering, so the home location could not be found. Try again, or send a postcode or lat and lon.',
-      );
-    }
-    throw new ToolInputError(
-      'invalid',
-      "The server's home location setting could not be found. Ask the user for a postcode or town, or send lat and lon.",
-    );
-  }
-}
-
-/** What the answer says about the location: never the home postcode itself. */
+/** What the answer says about the location. */
 export function locationView(location: ResolvedLocation) {
-  return location.source === 'home'
-    ? { label: "home (the server's default location)" }
-    : { label: location.label };
+  return { label: location.label };
 }
 
 /** The fuel code for an input, or the default; unknown names list the choices. */

@@ -14,7 +14,6 @@ Signed in to the Azure CLI as a subscription Owner and the GitHub CLI as a repo 
 ```bash
 PLAN_ID=$(az appservice plan show -g rg-mcp-shared -n asp-mcp-uksouth --query id -o tsv) \
 CUSTOM_DOMAIN=fuel.example.com \
-HOME_LOCATION="<your postcode>" \
 FUEL_FINDER_CLIENT_ID=... FUEL_FINDER_CLIENT_SECRET=... \
   ./infra/setup.sh
 ```

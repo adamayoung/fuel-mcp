@@ -18,7 +18,7 @@ is the order to work in.
   go-ahead.
 
 Never print or ask for secrets (Key Vault values, the passphrase, Fuel Finder credentials,
-tokens), and never quote the home location; say "home".
+tokens), and never quote the user's postcode or location.
 
 ## 1. How stale, and since when
 

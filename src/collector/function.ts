@@ -44,15 +44,37 @@ function setup() {
 
 let deps: ReturnType<typeof setup> | undefined;
 
+async function reportConfigError() {
+  const parsed = StorageEnv.safeParse(cleanEnv(process.env));
+  if (!parsed.success) return;
+  try {
+    await new BlobSnapshotStore(storageSettings(parsed.data)).writeStatus({
+      at: new Date().toISOString(),
+      ok: false,
+      error: 'config',
+    });
+  } catch {
+    // Storage unreachable too: the failed invocation and the stale-data alert still show it.
+  }
+}
+
 app.timer('collect', {
   schedule: '0 */5 * * * *',
   runOnStartup: false,
   useMonitor: true,
   handler: async (_timer: unknown, context: InvocationContext) => {
-    deps ??= setup();
+    try {
+      deps ??= setup();
+    } catch (error) {
+      // Missing or unresolved credentials: say so in the status blob, so get_data_status shows
+      // error "config" rather than the tools waiting for data forever.
+      await reportConfigError();
+      throw error;
+    }
     const status = await collect(deps);
     context.log(JSON.stringify({ msg: 'collector run', ...status }));
-    // Fail the invocation so it shows as failed in the portal and alerts; state is already safe.
+    // Fail the invocation so it shows as failed in the portal; state is already safe. The alert
+    // comes from /healthz/data going stale.
     if (!status.ok) throw new Error(`Collector run failed: ${status.error ?? 'unknown'}`);
   },
 });

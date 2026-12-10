@@ -85,6 +85,16 @@ describe('get_cheapest_fuel', () => {
     expect(t.postcodes.calls).toEqual([]);
   });
 
+  it('never echoes a home location it cannot find', async () => {
+    const t = await connect({ home: 'Nowhereville' });
+    for (const tool of ['get_cheapest_fuel', 'list_nearby_stations', 'get_area_prices']) {
+      const { isError, text } = await t.call(tool);
+      expect(isError).toBe(true);
+      expect(text).toContain('home location setting');
+      expect(text).not.toContain('Nowhereville');
+    }
+  });
+
   it('explains what to send when it has no location, an unknown place or fuel', async () => {
     const t = await connect({ home: null });
     expect((await t.call('get_cheapest_fuel')).text).toMatch(/postcode/);

@@ -47,4 +47,4 @@ CUSTOM_DOMAIN=fuel.example.com PLAN_ID=... ./infra/setup.sh   # switches PUBLIC_
 Register as an Information Recipient on the Fuel Finder developer portal (GOV.UK One Login).
 Re-run `setup.sh` with `FUEL_FINDER_CLIENT_ID` and `FUEL_FINDER_CLIENT_SECRET` to store or
 replace them; the collector restarts. Until then `get_data_status` shows the collector's
-`error: "auth"`.
+`error: "config"` (or `"auth"` when Fuel Finder refuses them), and `/healthz/data` fails.

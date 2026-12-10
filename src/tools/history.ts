@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { fuelLabel } from '../fuel/fuelTypes.js';
-import { londonParts } from '../fuel/time.js';
+import { londonParts, parseInstant } from '../fuel/time.js';
 import { jsonResult, READ_ONLY, runTool, ToolInputError } from './result.js';
 import type { PriceChangeRow } from '../storage/types.js';
 import { summarise } from '../fuel/stats.js';
@@ -84,6 +84,10 @@ export const historyTools: ToolModule = {
                 changes: rows.map((row) => ({
                   at: row.at,
                   pricePpl: row.ppl,
+                  ...(row.effectiveAt === undefined
+                    ? {}
+                    : { priceChangeEffective: row.effectiveAt }),
+                  ...(row.updatedAt === undefined ? {} : { priceLastUpdated: row.updatedAt }),
                   ...(row.previousPpl === undefined
                     ? {}
                     : {
@@ -172,9 +176,11 @@ function round1(value: number): number {
 /** The price a forecourt closed a UK day on: its last change on or before that day. */
 function closingPrice(rows: readonly PriceChangeRow[], day: string): number | undefined {
   let ppl: number | undefined;
+  let latest = -Infinity;
   for (const row of rows) {
-    const at = Date.parse(row.at);
-    if (!Number.isFinite(at) || londonParts(at).day > day) break;
+    const at = parseInstant(row.at);
+    if (at === undefined || at < latest || londonParts(at).day > day) continue;
+    latest = at;
     ppl = row.ppl;
   }
   return ppl;

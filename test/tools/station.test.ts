@@ -41,7 +41,7 @@ describe('get_data_status', () => {
     const { data } = await t.call('get_data_status');
     expect(data).toMatchObject({
       loaded: true,
-      dataAsOf: '2026-12-09T11:55:00+00:00',
+      asOf: '2026-12-09T11:55:00+00:00',
       stationCount: 4,
       pricedStationCount: 4,
     });

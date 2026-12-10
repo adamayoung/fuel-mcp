@@ -15,7 +15,8 @@
 #   - sign-in-passphrase: SIGN_IN_PASSPHRASE if set, else asked for, else a random one on the first
 #     run (read it with: az keyvault secret show --vault-name <vault> -n sign-in-passphrase)
 #   - fuel-finder-client-id / fuel-finder-client-secret: FUEL_FINDER_CLIENT_ID and
-#     FUEL_FINDER_CLIENT_SECRET, or asked for. Without them the collector runs but reports "auth".
+#     FUEL_FINDER_CLIENT_SECRET, or asked for. Without them the collector reports "config" (and
+#     "auth" if Fuel Finder refuses them).
 #
 # It:
 #   1. creates the resource group (default rg-fuel-mcp, in the plan's region)
@@ -49,7 +50,7 @@ cd "$(dirname "$0")/.."
 retry() { # retry a command while new role assignments propagate
   for i in $(seq 1 12); do
     if "$@" 2>/dev/null; then return 0; fi
-    [[ $i -lt 12 ]] || { "$@"; return 1; }
+    [[ $i -lt 12 ]] || { "$@"; return; } # last try: show its error and return its status
     sleep 10
   done
 }
@@ -153,7 +154,19 @@ COLLECTOR_NAME="$(out collectorName)"
 KEY_VAULT_NAME="$(out keyVaultName)"
 
 retry az keyvault secret list --vault-name "$KEY_VAULT_NAME" -o none
-if [[ "${ROTATE:-}" == "1" ]] || ! az keyvault secret show --vault-name "$KEY_VAULT_NAME" --name "$SECRET_NAME" --query id -o none 2>/dev/null; then
+# has_secret NAME: true if it exists, false only if Key Vault says it doesn't. Any other failure
+# stops the script, so a blip can't make it replace the token key or passphrase (signing
+# everyone out).
+has_secret() {
+  local err
+  if err="$(az keyvault secret show --vault-name "$KEY_VAULT_NAME" --name "$1" --query id -o none 2>&1)"; then
+    return 0
+  fi
+  if grep -qiE 'SecretNotFound|was not found' <<<"$err"; then return 1; fi
+  echo "Could not check Key Vault secret $1, so nothing was changed. Try again." >&2
+  exit 1
+}
+if [[ "${ROTATE:-}" == "1" ]] || ! has_secret "$SECRET_NAME"; then
   echo "==> Writing a new $SECRET_NAME"
   # Through a private temp file, so the key isn't on a command line or in shell history.
   TMP="$(umask 077 && mktemp)"
@@ -167,15 +180,18 @@ else
   echo "==> $SECRET_NAME already exists (ROTATE=1 to replace it; that signs everyone out)"
 fi
 
-has_secret() { az keyvault secret show --vault-name "$KEY_VAULT_NAME" --name "$1" --query id -o none 2>/dev/null; }
 # write_secret NAME CONTENT_TYPE: the value comes on stdin, through a private temp file, so it is
 # never on a command line or in shell history.
 write_secret() {
   local tmp
   tmp="$(umask 077 && mktemp)"
   cat >"$tmp"
-  retry az keyvault secret set --vault-name "$KEY_VAULT_NAME" --name "$1" \
-    --file "$tmp" --encoding utf-8 --content-type "$2" -o none
+  # Remove the file whether or not the write works (errexit would skip a plain rm).
+  if ! retry az keyvault secret set --vault-name "$KEY_VAULT_NAME" --name "$1" \
+    --file "$tmp" --encoding utf-8 --content-type "$2" -o none; then
+    rm -f "$tmp"
+    return 1
+  fi
   rm -f "$tmp"
 }
 ask() { # ask PROMPT: read a secret from the terminal without echoing it

@@ -103,6 +103,59 @@ describe('collector', () => {
     expect(t.snapshots.snapshot).toBeUndefined();
   });
 
+  it('refuses a full load with no prices rather than ageing the old ones', async () => {
+    const t = setup();
+    await t.run();
+    t.clock.now += 25 * 60 * MIN;
+    t.ff.state.prices = [];
+    const status = await t.run();
+    expect(status).toMatchObject({ ok: false, error: 'upstream' });
+    expect(t.snapshots.snapshot?.generatedAt).toBe('2026-12-09T12:00:00.000Z');
+  });
+
+  it('drops a fuel a forecourt stops reporting, but keeps the last good price for a bad record', async () => {
+    const t = setup();
+    await t.run();
+    t.clock.now += 25 * 60 * MIN;
+    t.ff.state.prices = [rawPrices(1, { E10: 131.9 }), rawPrices(2, { E10: 0 })];
+    expect((await t.run()).ok).toBe(true);
+    const prices = t.snapshots.snapshot?.prices;
+    expect(Object.keys(prices?.[nodeId(1)] ?? {})).toEqual(['E10']);
+    expect(prices?.[nodeId(2)]?.E10?.ppl).toBe(128.9);
+  });
+
+  it('keys history on a normalised instant, and safely when a price has no time', async () => {
+    const t = setup();
+    t.ff.state.prices = [
+      rawPrices(1, { E10: 130.9 }, '2026-12-09 07:00:00'),
+      {
+        node_id: nodeId(2),
+        fuel_prices: [{ fuel_type: 'E10', price: 128.9 }],
+      },
+    ];
+    await t.run();
+    expect(t.history.changes.get(`${nodeId(1)}/E10|2026-12-09T07:00:00.000Z`)).toMatchObject({
+      effectiveAt: '2026-12-09 07:00:00',
+      updatedAt: '2026-12-09 07:00:00',
+    });
+    // No time at all: the run's start on the first run, then just after the held snapshot's, so a
+    // replay after a failed snapshot write lands on the same key.
+    t.clock.now += 5 * MIN;
+    t.ff.state.changedPrices = [
+      { node_id: nodeId(2), fuel_prices: [{ fuel_type: 'E10', price: 127.9 }] },
+    ];
+    t.snapshots.failWrite = true;
+    await t.run();
+    t.snapshots.failWrite = false;
+    t.clock.now += 5 * MIN;
+    await t.run();
+    const keys = [...t.history.changes.keys()].filter((k) => k.startsWith(nodeId(2)));
+    expect(keys).toEqual([
+      `${nodeId(2)}/E10|2026-12-09T12:00:00.000Z`,
+      `${nodeId(2)}/E10|2026-12-09T12:00:00.001Z`,
+    ]);
+  });
+
   it('rewrites the same rows (no duplicates) when the snapshot write failed', async () => {
     const t = setup();
     await t.run();

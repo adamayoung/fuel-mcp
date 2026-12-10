@@ -3,7 +3,7 @@ import { resolveFuel } from '../../src/fuel/fuelTypes.js';
 import { isOpenAt } from '../../src/fuel/hours.js';
 import { diffPrices, mergePrices, toStation } from '../../src/fuel/merge.js';
 import { normalisePpl } from '../../src/fuel/normalise.js';
-import { londonIso, londonParts } from '../../src/fuel/time.js';
+import { londonIso, londonParts, parseInstant } from '../../src/fuel/time.js';
 import type { Snapshot } from '../../src/fuel/types.js';
 import { RawStation, RawStationPrices } from '../../src/fuel/upstream.js';
 import { nodeId, rawPrices, rawStation } from './fakeFuelFinder.js';
@@ -80,6 +80,51 @@ describe('mergePrices and diffPrices', () => {
     expect(prices[nodeId(1)]?.E10?.ppl).toBe(131.9);
   });
 
+  it('rejects fuel codes that would break table keys', () => {
+    const prices: Snapshot['prices'] = {};
+    const result = mergePrices(
+      prices,
+      RawStationPrices.parse(rawPrices(1, { 'E10/E5': 131.9, 'E#5': 140.9, E10: 130.9 })),
+    );
+    expect(result).toMatchObject({ applied: 1, rejected: 2 });
+    expect(Object.keys(prices[nodeId(1)] ?? {})).toEqual(['E10']);
+  });
+
+  it('applies a correction reported later even when it takes effect earlier', () => {
+    const prices: Snapshot['prices'] = {};
+    const record = (ppl: number, effective: string, updated: string) =>
+      RawStationPrices.parse({
+        node_id: nodeId(1),
+        fuel_prices: [
+          {
+            fuel_type: 'E10',
+            price: ppl,
+            price_change_effective_timestamp: effective,
+            price_last_updated: updated,
+          },
+        ],
+      });
+    mergePrices(prices, record(189.9, '2026-12-09T10:00:00Z', '2026-12-09T10:00:00Z'));
+    // Mixed formats and offsets: 10:30+01:00 is 09:30Z, but it was reported at 10:05Z.
+    const fix = mergePrices(prices, record(139.9, '2026-12-09T09:00:00Z', '2026-12-09 10:05:00'));
+    expect(fix.applied).toBe(1);
+    expect(prices[nodeId(1)]?.E10?.ppl).toBe(139.9);
+    const replay = mergePrices(
+      prices,
+      record(189.9, '2026-12-09T10:00:00Z', '2026-12-09T11:00:00+01:00'),
+    );
+    expect(replay.applied).toBe(0);
+    expect(prices[nodeId(1)]?.E10?.ppl).toBe(139.9);
+  });
+
+  it('reads Fuel Finder timestamps as instants', () => {
+    expect(parseInstant('2026-12-09T07:12:00.000Z')).toBe(Date.parse('2026-12-09T07:12:00Z'));
+    expect(parseInstant('2026-12-09 07:12:00')).toBe(Date.parse('2026-12-09T07:12:00Z'));
+    expect(parseInstant('2026-12-09T08:12:00+0100')).toBe(Date.parse('2026-12-09T07:12:00Z'));
+    expect(parseInstant('09/12/2026 07:12')).toBeUndefined();
+    expect(parseInstant(undefined)).toBeUndefined();
+  });
+
   it('diffs only real price changes, and everything on the first run', () => {
     const before: Snapshot['prices'] = { a: { E10: { ppl: 130 }, B7_STANDARD: { ppl: 140 } } };
     const after: Snapshot['prices'] = {
@@ -122,5 +167,8 @@ describe('UK time', () => {
     expect(isOpenAt(station, Date.parse('2026-12-07T05:00:00Z'))).toBe(false);
     expect(isOpenAt(station, Date.parse('2026-12-07T23:30:00Z'))).toBe(true);
     expect(isOpenAt(station, Date.parse('2026-12-08T12:00:00Z'))).toBeUndefined();
+    // Tuesday 00:30 is still Monday's 06:00 to 01:00.
+    expect(isOpenAt(station, Date.parse('2026-12-08T00:30:00Z'))).toBe(true);
+    expect(isOpenAt(station, Date.parse('2026-12-08T01:30:00Z'))).toBeUndefined();
   });
 });

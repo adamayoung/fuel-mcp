@@ -46,3 +46,6 @@ export function resolveFuel(input: string): string | undefined {
     .replace(/[\s_-]+/g, ' ');
   return ALIASES.get(key) ?? ALIASES.get(key.replaceAll(' ', '_'));
 }
+
+/** What a fuel code must look like: safe in a Table Storage key and in a "fuel|..." key. */
+export const FUEL_CODE = /^[A-Z][A-Z0-9_]{1,30}$/;

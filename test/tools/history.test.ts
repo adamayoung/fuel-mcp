@@ -31,7 +31,7 @@ describe('get_price_history', () => {
     expect(data.current.pricePpl).toBe(129.9);
   });
 
-  it('rebuilds daily prices from forecourts within the radius, with the UK median', async () => {
+  it('rebuilds daily prices from forecourts within the radius, only on complete days', async () => {
     const t = await connect();
     await t.history.writeChanges([
       // Cheap Fuels: 132.9 since November, 129.9 from 7 Dec.
@@ -62,19 +62,21 @@ describe('get_price_history', () => {
     ]);
     const { data } = await t.call('get_price_history', { days: 3 });
     expect(data.radiusMiles).toBe(5);
+    // Only from 8 Dec, when both forecourts have a known price: the Big Supermarket joining on
+    // 8 Dec must not look like a price change.
     expect(data.daily).toEqual([
-      { date: '2026-12-06', stations: 1, minPpl: 132.9, medianPpl: 132.9, maxPpl: 132.9 },
-      { date: '2026-12-07', stations: 1, minPpl: 129.9, medianPpl: 129.9, maxPpl: 129.9 },
+      { date: '2026-12-08', stations: 2, minPpl: 127.9, medianPpl: 128.9, maxPpl: 129.9 },
       {
-        date: '2026-12-08',
+        date: '2026-12-09',
         stations: 2,
         minPpl: 127.9,
         medianPpl: 128.9,
         maxPpl: 129.9,
-        ukMedianPpl: 131,
+        stationsChanged: 0,
       },
-      { date: '2026-12-09', stations: 2, minPpl: 127.9, medianPpl: 128.9, maxPpl: 129.9 },
     ]);
+    expect(data.note).toContain('Starts 2026-12-08');
+    expect(data.ukMedianPplNow).toBeTypeOf('number');
     expect(JSON.stringify(data)).not.toContain('99.9');
   });
 

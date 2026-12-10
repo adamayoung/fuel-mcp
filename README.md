@@ -31,7 +31,8 @@ MCP clients ──OAuth──> fuel-mcp (App Service container) <─────
 - Prices are normalised (pounds and tenths of a penny become pence; anything outside 50p to
   500p is ignored, keeping the last good price). Both Fuel Finder timestamps are passed through
   unchanged, every price carries `priceAgeDays`, and one not updated for over 72 hours is
-  flagged `stale`.
+  flagged `stale` ("may still be correct": rural forecourts often hold a price for days).
+  Equal prices rank the fresher one first, then the nearer.
 
 ## Tools
 
@@ -46,8 +47,9 @@ MCP clients ──OAuth──> fuel-mcp (App Service container) <─────
 
 Places are a postcode, outcode, town name or `lat`/`lon`. With no place, tools use
 `HOME_LOCATION`. Every tool that searches an area defaults to a 5-mile radius (`radiusMiles`,
-up to 25). Area price history is rebuilt from the change rows of the forecourts in that radius;
-the per-postcode-area daily stats are still written but only the UK row is read. Fuels are codes (`E10`, `E5`, `B7_STANDARD`, `B7_PREMIUM`, `B10`, `HVO`) or
+up to 25). Area price history is rebuilt from the change rows of the forecourts in that radius, and only
+covers days on which all of them have a known price, with `stationsChanged` per day and today's
+UK median (`ukMedianPplNow`). Fuels are codes (`E10`, `E5`, `B7_STANDARD`, `B7_PREMIUM`, `B10`, `HVO`) or
 names (petrol, diesel, super unleaded); the default is `DEFAULT_FUEL` (E10).
 
 Every answer carries `asOf`, the licence `attribution` and a `reportDiscrepancyUrl`, as the Fuel

@@ -3,7 +3,9 @@ import { fuelLabel } from '../fuel/fuelTypes.js';
 import { isOpenAt } from '../fuel/hours.js';
 import { round1, summarise } from '../fuel/stats.js';
 import { jsonResult, READ_ONLY, runTool } from './result.js';
+import type { Price } from '../fuel/types.js';
 import {
+  byPriceFreshnessDistance,
   envelope,
   fuelFor,
   fuelInput,
@@ -28,7 +30,7 @@ export const pricesTools: ToolModule = {
       {
         title: 'Cheapest fuel nearby',
         description:
-          'Find the cheapest forecourts for one fuel near a place, ranked by price then distance. ' +
+          'Find the cheapest forecourts for one fuel near a place, ranked by price, then the freshest price, then distance. ' +
           'Answers "where is the cheapest diesel near me?" or "cheapest petrol in York". With no ' +
           "location it uses the server's home location. Each result shows how it compares with the " +
           'local median. Use list_nearby_stations for every station nearby, get_area_prices for ' +
@@ -70,7 +72,7 @@ export const pricesTools: ToolModule = {
               station.temporarilyClosed !== true &&
               (amenity === undefined || station.amenities.includes(amenity)),
           );
-          candidates.sort((a, b) => a.price.ppl - b.price.ppl || a.distance - b.distance);
+          candidates.sort(byPriceFreshnessDistance);
           const results = candidates
             .slice(0, args.limit)
             .map(({ station, distance, price }, i) => ({
@@ -180,14 +182,14 @@ export const pricesTools: ToolModule = {
 
           const local = new Map<
             string,
-            { ppl: number; station: (typeof near)[number]['station']; distance: number }[]
+            { price: Price; station: (typeof near)[number]['station']; distance: number }[]
           >();
           for (const { station, distance } of near) {
             if (station.temporarilyClosed === true) continue;
             for (const [fuel, price] of Object.entries(data.pricesFor(station.id))) {
               if (only !== undefined && fuel !== only) continue;
               const list = local.get(fuel) ?? [];
-              list.push({ ppl: price.ppl, station, distance });
+              list.push({ price, station, distance });
               local.set(fuel, list);
             }
           }
@@ -203,10 +205,8 @@ export const pricesTools: ToolModule = {
           const fuels = [...local.entries()]
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([fuel, list]) => {
-              const summary = summarise(list.map((x) => x.ppl));
-              const cheapest = [...list].sort(
-                (a, b) => a.ppl - b.ppl || a.distance - b.distance,
-              )[0];
+              const summary = summarise(list.map((x) => x.price.ppl));
+              const cheapest = [...list].sort(byPriceFreshnessDistance)[0];
               return {
                 fuel,
                 fuelLabel: fuelLabel(fuel),
@@ -216,7 +216,7 @@ export const pricesTools: ToolModule = {
                   : {
                       cheapest: {
                         ...stationSummary(context, cheapest.station, cheapest.distance),
-                        pricePpl: cheapest.ppl,
+                        ...priceView(context, fuel, cheapest.price),
                       },
                     }),
                 ...(national.has(fuel)

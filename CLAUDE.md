@@ -28,7 +28,7 @@ collector/package.sh # the collector's deployment zip
    through (`FuelFinderError`, `StorageError` carry our words). `no-console` is a lint error.
 3. **`HOME_LOCATION` is personal.** Never in a tool result (answers say "home"), log line,
    audit line, test fixture or commit. The repo is public: use placeholders.
-4. **Fair Use display rules.** Rank only by price, then distance. Never hide or alter prices or
+4. **Fair Use display rules.** Rank only by price, then price freshness, then distance (never brand). Never hide or alter prices or
    timestamps: show `priceLastUpdated` and `priceChangeEffective` verbatim. Every answer carries
    `envelope()` (`asOf`, `attribution`, `reportDiscrepancyUrl`).
 5. **Defensive parsing.** Fuel Finder has broken its schema before. `src/fuel/upstream.ts`

@@ -3,7 +3,7 @@ import { FUEL_CODE, FUEL_TYPES, fuelLabel, KNOWN_FUELS, resolveFuel } from '../f
 import { distanceMiles, inUk } from '../fuel/geo.js';
 import { formatHours, isOpenAt } from '../fuel/hours.js';
 import { STALE_AFTER_MS, type FuelData } from '../fuel/store.js';
-import { londonIso, londonParts } from '../fuel/time.js';
+import { londonIso, londonParts, parseInstant } from '../fuel/time.js';
 import type { Price, Station } from '../fuel/types.js';
 import { LocationError, type Place } from '../location/postcodes.js';
 import type { ToolContext } from '../mcp/context.js';
@@ -179,7 +179,10 @@ export function priceView(context: ToolContext, fuel: string, price: Price) {
     ...(price.effectiveAt === undefined ? {} : { priceChangeEffective: price.effectiveAt }),
     ...(age === undefined ? {} : { priceAgeDays: Math.round((age / DAY_MS) * 10) / 10 }),
     ...(age !== undefined && age > STALE_PRICE_MS
-      ? { stale: true, staleNote: 'Not updated by the forecourt for over 72 hours.' }
+      ? {
+          stale: true,
+          staleNote: 'Not updated by the forecourt for 3+ days; may still be correct.',
+        }
       : {}),
   };
 }
@@ -213,6 +216,18 @@ export function stationSummary(context: ToolContext, station: Station, distance?
     ...(station.motorway === true ? { motorway: true } : {}),
     ...(station.supermarket === true ? { supermarket: true } : {}),
   };
+}
+
+/**
+ * Order for equal prices: the more recently reported price first (it is more likely to be what
+ * the pump says), then the nearer forecourt. Never anything about brand.
+ */
+export function byPriceFreshnessDistance(
+  a: { price: Price; distance: number },
+  b: { price: Price; distance: number },
+): number {
+  const seen = (p: Price) => parseInstant(p.updatedAt) ?? parseInstant(p.effectiveAt) ?? 0;
+  return a.price.ppl - b.price.ppl || seen(b.price) - seen(a.price) || a.distance - b.distance;
 }
 
 /** Stations within `radius` miles of a point, nearest first. */

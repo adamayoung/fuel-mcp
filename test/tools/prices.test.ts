@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { id } from '../fixtures.js';
+import { id, makeSnapshot } from '../fixtures.js';
 import { audits, connect, HOME } from './harness.js';
 
 describe('get_cheapest_fuel', () => {
@@ -34,6 +34,7 @@ describe('get_cheapest_fuel', () => {
       priceLastUpdated: '2026-11-20T07:12:00.000Z',
       priceAgeDays: 19.2,
       stale: true,
+      staleNote: 'Not updated by the forecourt for 3+ days; may still be correct.',
     });
     const cheap = data.results.find((r: { stationId: string }) => r.stationId === id(1));
     expect(cheap).toMatchObject({
@@ -143,6 +144,23 @@ describe('list_nearby_stations', () => {
       openNow: true,
       hoursToday: '24 hours',
     });
+  });
+});
+
+describe('equal prices', () => {
+  it('put the fresher price first, then the nearer forecourt', async () => {
+    const snapshot = makeSnapshot();
+    // The Big Supermarket is nearer but its price is from November.
+    const fuels = snapshot.prices[id(2)];
+    if (fuels?.E10 !== undefined) fuels.E10.ppl = 125.9;
+    const t = await connect({ snapshot });
+    const cheap = await t.call('get_cheapest_fuel');
+    expect(cheap.data.results.slice(0, 2).map((r: { stationId: string }) => r.stationId)).toEqual([
+      id(3),
+      id(2),
+    ]);
+    const area = await t.call('get_area_prices', { fuel: 'E10' });
+    expect(area.data.fuels[0].cheapest.stationId).toBe(id(3));
   });
 });
 

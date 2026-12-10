@@ -34,7 +34,8 @@ export const historyTools: ToolModule = {
         description:
           'How prices have moved. With stationId: every price change at that forecourt for one ' +
           'fuel. With a place (or nothing, for home): the daily lowest, median and highest price ' +
-          'across the forecourts within radiusMiles, with the UK median to compare. Answers "has diesel gone up this ' +
+          'across the forecourts within radiusMiles (only days on which all of them have a known price), ' +
+          'how many changed price each day, and today\'s UK median. Answers "has diesel gone up this ' +
           'week?" or "is the Tesco cheaper than last month?". History starts when this server ' +
           'started recording, so early on it is short.',
         inputSchema: {
@@ -113,17 +114,29 @@ export const historyTools: ToolModule = {
             .filter(({ station }) => data.pricesFor(station.id)[fuel] !== undefined)
             .slice(0, MAX_AREA_STATIONS);
           const sinceDay = londonParts(sinceMs).day;
-          const [perStation, ukRows] = await Promise.all([
-            Promise.all(near.map(({ station }) => history.stationChanges(station.id, fuel, ''))),
-            history.dailyStats('UK', fuel, sinceDay),
-          ]);
-          const uk = new Map(ukRows.map((row) => [row.day, row.medianPpl]));
-          const days = dayRange(sinceDay, londonParts(context.now()).day);
-          const daily = days.flatMap((day) => {
-            const prices = perStation.flatMap((rows) => {
-              const ppl = closingPrice(rows, day);
-              return ppl === undefined ? [] : [ppl];
-            });
+          const today = londonParts(context.now()).day;
+          const fetched = await Promise.all(
+            near.map(({ station }) => history.stationChanges(station.id, fuel, '')),
+          );
+          // Only forecourts with a recorded price, and only days on which every one of them has a
+          // known price. Otherwise a forecourt joining the series (its first record is its latest
+          // change) moves the median when no price changed.
+          const perStation = fetched.filter((rows) => rows.length > 0);
+          const firstKnown = perStation
+            .map((rows) => firstDay(rows))
+            .filter((day): day is string => day !== undefined)
+            .sort();
+          const completeFrom = firstKnown[firstKnown.length - 1];
+          const days =
+            completeFrom === undefined
+              ? []
+              : dayRange(completeFrom > sinceDay ? completeFrom : sinceDay, today);
+          let before: (number | undefined)[] = [];
+          const daily = days.flatMap((day, i) => {
+            const closing = perStation.map((rows) => closingPrice(rows, day));
+            const prices = closing.filter((ppl): ppl is number => ppl !== undefined);
+            const changed = closing.filter((ppl, n) => ppl !== before[n]).length;
+            before = closing;
             const summary = summarise(prices);
             if (summary === undefined) return [];
             return [
@@ -133,10 +146,23 @@ export const historyTools: ToolModule = {
                 minPpl: summary.minPpl,
                 medianPpl: summary.medianPpl,
                 maxPpl: summary.maxPpl,
-                ...(uk.has(day) ? { ukMedianPpl: uk.get(day) } : {}),
+                // How many forecourts' prices differ from the day before: 0 means any move in
+                // the figures above is not a price change.
+                ...(i === 0 ? {} : { stationsChanged: changed }),
               },
             ];
           });
+          const ukNow = summarise(
+            data.stations.flatMap((station) => {
+              const price = data.pricesFor(station.id)[fuel];
+              return price === undefined || station.temporarilyClosed === true ? [] : [price.ppl];
+            }),
+          )?.medianPpl;
+          const partial =
+            completeFrom !== undefined && completeFrom > sinceDay
+              ? `Starts ${completeFrom}: before that, not every forecourt here had a known price, and a forecourt joining the figures would look like a price change.`
+              : undefined;
+          const excluded = near.length - perStation.length;
           return jsonResult(
             {
               location: locationView(location),
@@ -145,6 +171,7 @@ export const historyTools: ToolModule = {
               fuel,
               fuelLabel: fuelLabel(fuel),
               days: args.days,
+              ...(ukNow === undefined ? {} : { ukMedianPplNow: ukNow }),
               daily,
               ...(daily.length === 0
                 ? {
@@ -153,7 +180,17 @@ export const historyTools: ToolModule = {
                         ? `No forecourt within ${args.radiusMiles} miles reports ${fuelLabel(fuel)}. Try a bigger radius.`
                         : 'No history recorded here yet. It builds up one day at a time.',
                   }
-                : { note: "The last day is today's prices so far." }),
+                : {
+                    note: [
+                      "Each day is the same forecourts' closing prices; the last day is today's prices so far.",
+                      partial,
+                      excluded > 0
+                        ? `${excluded} forecourt(s) nearby have no recorded history yet and are left out.`
+                        : undefined,
+                    ]
+                      .filter((x) => x !== undefined)
+                      .join(' '),
+                  }),
               ...envelope(context, data),
             },
             {
@@ -184,6 +221,14 @@ function closingPrice(rows: readonly PriceChangeRow[], day: string): number | un
     ppl = row.ppl;
   }
   return ppl;
+}
+
+/** The UK day of a forecourt's first readable change row. */
+function firstDay(rows: readonly PriceChangeRow[]): string | undefined {
+  const times = rows
+    .map((row) => parseInstant(row.at))
+    .filter((at): at is number => at !== undefined);
+  return times.length === 0 ? undefined : londonParts(Math.min(...times)).day;
 }
 
 /** Every yyyy-MM-dd from `first` to `last`, inclusive. */

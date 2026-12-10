@@ -15,7 +15,7 @@ import type { ToolContext } from '../mcp/context.js';
 import { createMcpServer } from '../mcp/server.js';
 import { createOAuthServer } from '../oauth/router.js';
 import { Passphrase } from '../auth/passphrase.js';
-import { FuelStore, type FuelSource } from '../fuel/store.js';
+import { FuelStore, STALE_AFTER_MS, type FuelSource } from '../fuel/store.js';
 import { Postcodes } from '../location/postcodes.js';
 import { BlobSnapshotStore, TableHistoryStore } from '../storage/azure.js';
 import { FileSnapshotStore } from '../storage/file.js';
@@ -98,6 +98,19 @@ export function createApp(config: Config, deps: AppDependencies): Express {
       status: 'ok',
       version: SERVER_VERSION,
       ...(revision === undefined || revision === '' ? {} : { revision }),
+    });
+  });
+
+  // For the uptime test: fails while the data is missing or older than STALE_AFTER_MS, so a
+  // collector that has stopped (bad credentials, an upstream change) raises the same alert as
+  // a server that is down. /healthz stays a plain liveness check for App Service.
+  app.get('/healthz/data', (_req, res) => {
+    const status = fuel.status();
+    const generated = Date.parse(status.generatedAt ?? '');
+    const fresh = Number.isFinite(generated) && now() - generated <= STALE_AFTER_MS;
+    res.status(status.loaded && fresh ? 200 : 503).json({
+      status: status.loaded && fresh ? 'ok' : status.loaded ? 'stale' : 'loading',
+      ...(status.generatedAt === undefined ? {} : { asOf: status.generatedAt }),
     });
   });
 

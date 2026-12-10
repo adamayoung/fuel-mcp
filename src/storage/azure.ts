@@ -128,6 +128,7 @@ interface ChangeEntity extends TableEntity {
   p: number;
   prev?: number;
   u?: string;
+  e?: string;
 }
 
 interface StatsEntity extends TableEntity {
@@ -136,6 +137,17 @@ interface StatsEntity extends TableEntity {
   p25: number;
   median: number;
   max: number;
+}
+
+/**
+ * Table Storage refuses keys with / \\ # ? or control characters, and one refused row fails its
+ * whole transaction. The collector builds safe keys; this is the last guard, so one odd upstream
+ * value is dropped rather than stalling every run.
+ */
+function keysAllowed(entity: TableEntity): boolean {
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what we reject
+  const bad = /[/\\#?\u0000-\u001f\u007f-\u009f]/;
+  return !bad.test(entity.partitionKey) && !bad.test(entity.rowKey) && entity.rowKey.length <= 512;
 }
 
 export class TableHistoryStore implements HistoryStore {
@@ -157,9 +169,10 @@ export class TableHistoryStore implements HistoryStore {
       };
       if (row.previousPpl !== undefined) entity.prev = row.previousPpl;
       if (row.updatedAt !== undefined) entity.u = row.updatedAt;
+      if (row.effectiveAt !== undefined) entity.e = row.effectiveAt;
       return entity;
     });
-    await upsertAll(this.#changes, entities, 'write price changes');
+    await upsertAll(this.#changes, entities.filter(keysAllowed), 'write price changes');
   }
 
   async writeDailyStats(rows: readonly DailyStatsRow[]): Promise<void> {
@@ -172,7 +185,7 @@ export class TableHistoryStore implements HistoryStore {
       median: row.medianPpl,
       max: row.maxPpl,
     }));
-    await upsertAll(this.#stats, entities, 'write daily stats');
+    await upsertAll(this.#stats, entities.filter(keysAllowed), 'write daily stats');
   }
 
   async stationChanges(stationId: string, fuel: string, since: string): Promise<PriceChangeRow[]> {
@@ -186,6 +199,7 @@ export class TableHistoryStore implements HistoryStore {
         const row: PriceChangeRow = { stationId, fuel, at, ppl: e.p };
         if (typeof e.prev === 'number') row.previousPpl = e.prev;
         if (typeof e.u === 'string') row.updatedAt = e.u;
+        if (typeof e.e === 'string') row.effectiveAt = e.e;
         rows.push(row);
         if (rows.length >= 5_000) break;
       }

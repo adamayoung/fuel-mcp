@@ -268,4 +268,15 @@ describe('health', () => {
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ok');
   });
+
+  it('fails /healthz/data once the data is over 20 minutes old', async () => {
+    const s = setup();
+    expect((await request(s.app).get('/healthz/data')).status).toBe(200);
+    s.clock.now += 30 * 60_000;
+    const res = await request(s.app).get('/healthz/data');
+    expect(res.status).toBe(503);
+    expect(res.body.status).toBe('stale');
+    // Liveness is unaffected, so App Service doesn't recycle the instance.
+    expect((await request(s.app).get('/healthz')).status).toBe(200);
+  });
 });

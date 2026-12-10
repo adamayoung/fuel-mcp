@@ -1,6 +1,6 @@
 import { londonIso } from '../fuel/time.js';
 import { jsonResult, READ_ONLY, runTool } from './result.js';
-import { ATTRIBUTION } from './shared.js';
+import { ATTRIBUTION, REPORT_DISCREPANCY_URL } from './shared.js';
 import type { ToolModule } from './types.js';
 
 export const statusTools: ToolModule = {
@@ -35,7 +35,7 @@ export const statusTools: ToolModule = {
             jsonResult({
               loaded: status.loaded,
               ...(status.loaded ? {} : { warming: true }),
-              dataAsOf: londonIso(status.generatedAt),
+              asOf: londonIso(status.generatedAt),
               lastFullResync: londonIso(status.lastFullAt),
               lastCheckedStorage: londonIso(status.lastCheckAt),
               ...counts,
@@ -58,6 +58,7 @@ export const statusTools: ToolModule = {
                   }),
               refreshEveryMinutes: 5,
               attribution: ATTRIBUTION,
+              reportDiscrepancyUrl: REPORT_DISCREPANCY_URL,
             }),
           );
         }),

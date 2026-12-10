@@ -1,4 +1,6 @@
+import { FUEL_CODE } from './fuelTypes.js';
 import { normalisePpl } from './normalise.js';
+import { parseInstant } from './time.js';
 import { RawPriceItem, type RawStation, type RawStationPrices, parseEach } from './upstream.js';
 import {
   type DayHours,
@@ -103,19 +105,29 @@ export function toStation(raw: RawStation): Station {
 export interface PriceMergeResult {
   /** Price records applied. */
   applied: number;
-  /** Price records dropped: unparseable, or a price outside 50p to 500p. */
+  /**
+   * Price records dropped: unparseable, a price outside 50p to 500p, or a fuel code that isn't a
+   * plain code (it would break the history table's keys).
+   */
   rejected: number;
-}
-
-/** Sort key for a price record: when it took effect, falling back to when it was reported. */
-function priceTime(price: Price | undefined): string {
-  return price?.effectiveAt ?? price?.updatedAt ?? '';
+  /** Fuels with a rejected record, whose last good price a full load keeps. */
+  rejectedFuels: string[];
+  /** Records rejected before their fuel was known: a full load keeps every price it held. */
+  unknownRejected: number;
 }
 
 /**
- * Apply one station's price records to `prices`. A record older than the one we hold (an overlap
- * window replaying history) is skipped, so applying the same batch twice changes nothing. A bad
- * price keeps the last good one.
+ * When a price record was reported: price_last_updated, else when it took effect. Corrections
+ * are reported later even when they take effect earlier, so this orders them right.
+ */
+function reportedAt(price: Price | undefined): number | undefined {
+  return parseInstant(price?.updatedAt) ?? parseInstant(price?.effectiveAt);
+}
+
+/**
+ * Apply one station's price records to `prices`. A record reported before the one we hold (an
+ * overlap window replaying history) is skipped, so applying the same batch twice changes
+ * nothing; a record whose time can't be read always applies. A bad price keeps the last good one.
  */
 export function mergePrices(
   prices: Record<string, StationPrices>,
@@ -125,11 +137,18 @@ export function mergePrices(
   const { records, rejected: unparsed } = parseEach(RawPriceItem, raw.fuel_prices);
   let applied = 0;
   let rejected = unparsed;
+  const rejectedFuels = new Set<string>();
   const current = prices[id] ?? {};
   for (const item of records) {
+    const fuel = item.fuel_type.trim().toUpperCase();
+    if (!FUEL_CODE.test(fuel)) {
+      rejected++;
+      continue;
+    }
     const ppl = normalisePpl(item.price);
     if (ppl === undefined) {
       rejected++;
+      rejectedFuels.add(fuel);
       continue;
     }
     const next = compact<Price>({
@@ -137,14 +156,14 @@ export function mergePrices(
       updatedAt: opt(item.price_last_updated),
       effectiveAt: opt(item.price_change_effective_timestamp),
     });
-    const fuel = item.fuel_type.trim().toUpperCase();
-    const held = current[fuel];
-    if (held !== undefined && priceTime(next) !== '' && priceTime(next) < priceTime(held)) continue;
+    const nextAt = reportedAt(next);
+    const heldAt = reportedAt(current[fuel]);
+    if (nextAt !== undefined && heldAt !== undefined && nextAt < heldAt) continue;
     current[fuel] = next;
     applied++;
   }
   if (Object.keys(current).length > 0) prices[id] = current;
-  return { applied, rejected };
+  return { applied, rejected, rejectedFuels: [...rejectedFuels], unknownRejected: unparsed };
 }
 
 export interface PriceChange {

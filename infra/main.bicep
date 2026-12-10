@@ -411,7 +411,8 @@ resource githubDeploys 'Microsoft.Authorization/roleAssignments@2022-04-01' = if
 
 // ---- Monitoring -----------------------------------------------------------------------------
 // Console output (JSON request and audit log lines) goes to Log Analytics. Application Insights
-// runs an availability test against /healthz and, when alertEmail is set, emails when it fails.
+// runs an availability test against /healthz/data (down, or data over 20 minutes old) and, when
+// alertEmail is set, emails when it fails.
 
 resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: '${appName}-logs'
@@ -481,7 +482,7 @@ resource uptime 'Microsoft.Insights/webtests@2022-06-15' = {
     RetryEnabled: true
     Locations: [for id in testLocations: { Id: id }]
     Request: {
-      RequestUrl: 'https://${publicHost}/healthz'
+      RequestUrl: 'https://${publicHost}/healthz/data'
       HttpVerb: 'GET'
       ParseDependentRequests: false
     }
@@ -518,7 +519,7 @@ resource downAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!empty(ale
   name: '${appName}-down'
   location: 'global'
   properties: {
-    description: 'The Fuel MCP server health check failed from 2 or more regions.'
+    description: 'The Fuel MCP server is down, or its price data is over 20 minutes old (collector stopped), from 2 or more regions.'
     severity: 1
     enabled: true
     scopes: [

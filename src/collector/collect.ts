@@ -2,7 +2,7 @@ import { type FuelFinderClient, FuelFinderError } from '../fuel/client.js';
 import { postcodeArea } from '../fuel/geo.js';
 import { diffPrices, mergePrices, toStation } from '../fuel/merge.js';
 import { summarise } from '../fuel/stats.js';
-import { londonParts, previousDay } from '../fuel/time.js';
+import { londonParts, parseInstant, previousDay } from '../fuel/time.js';
 import type { Snapshot, StationPrices } from '../fuel/types.js';
 import { parseEach, RawStation, RawStationPrices } from '../fuel/upstream.js';
 import {
@@ -58,13 +58,24 @@ export async function collect(deps: CollectorDeps): Promise<CollectorStatus> {
     let priceRecords = 0;
     let rejectedPrices = 0;
 
+    /** Per station seen in a price load: the fuels to keep from before, or 'all'. */
+    const keep = new Map<string, Set<string> | 'all'>();
+    let unknownStationRecords = 0;
     const applyPrices = (target: Snapshot['prices'], raw: unknown[]) => {
       const parsed = parseEach(RawStationPrices, raw);
       rejectedPrices += parsed.rejected;
+      unknownStationRecords += parsed.rejected;
       for (const record of parsed.records) {
         const result = mergePrices(target, record);
         priceRecords += result.applied;
         rejectedPrices += result.rejected;
+        const id = record.node_id.toLowerCase();
+        const kept = keep.get(id) ?? new Set<string>();
+        if (kept === 'all' || result.unknownRejected > 0) keep.set(id, 'all');
+        else {
+          for (const fuel of result.rejectedFuels) kept.add(fuel);
+          keep.set(id, kept);
+        }
       }
     };
     const applyStations = (target: Snapshot['stations'], raw: unknown[]) => {
@@ -80,17 +91,28 @@ export async function collect(deps: CollectorDeps): Promise<CollectorStatus> {
     if (full) {
       const stations: Snapshot['stations'] = {};
       const rejectedStations = applyStations(stations, await client.fetchAll('stations'));
-      // A full price load replaces every price, but a station whose record carried a bad price
-      // keeps its last good one.
-      const prices: Snapshot['prices'] = {};
-      applyPrices(prices, await client.fetchAll('prices'));
-      for (const [id, fuels] of Object.entries(previous?.prices ?? {})) {
-        if (stations[id] === undefined) continue;
-        prices[id] = { ...fuels, ...prices[id] };
-      }
       if (stationRecords === 0) {
         // An empty country is a broken answer, not a fact; keep serving the last snapshot.
         throw new FuelFinderError('upstream', 'Fuel Finder returned no stations');
+      }
+      // A full price load replaces every price, so a fuel a forecourt stops reporting goes. Only
+      // a bad record keeps the last good price: for its fuel, or for the whole station when the
+      // fuel couldn't be read. A station with no record at all keeps its prices only if some
+      // station records were unreadable this time (it may have been one of them).
+      const prices: Snapshot['prices'] = {};
+      applyPrices(prices, await client.fetchAll('prices'));
+      if (priceRecords === 0) {
+        // No prices at all is a broken answer too; carrying the old ones forward would hide it.
+        throw new FuelFinderError('upstream', 'Fuel Finder returned no prices');
+      }
+      for (const [id, fuels] of Object.entries(previous?.prices ?? {})) {
+        if (stations[id] === undefined) continue;
+        const kept = keep.get(id) ?? (unknownStationRecords > 0 ? 'all' : undefined);
+        if (kept === undefined) continue;
+        const carried = Object.fromEntries(
+          Object.entries(fuels).filter(([fuel]) => kept === 'all' || kept.has(fuel)),
+        );
+        if (Object.keys(carried).length > 0) prices[id] = { ...carried, ...prices[id] };
       }
       if (rejectedStations > 0) logger.warn('stations rejected', { count: rejectedStations });
       next = {
@@ -123,10 +145,18 @@ export async function collect(deps: CollectorDeps): Promise<CollectorStatus> {
     const changes = diffPrices(previous?.prices, next.prices).map((change): PriceChangeRow => ({
       stationId: change.stationId,
       fuel: change.fuel,
-      at: change.price.effectiveAt ?? change.price.updatedAt ?? startIso,
+      // The key's time is a normalised instant, so odd upstream text can't break the table key,
+      // and a price with no readable time gets just after the previous snapshot's time (it changed
+      // since then): a replay after a failed snapshot write then lands on the same key.
+      at: new Date(
+        parseInstant(change.price.effectiveAt) ??
+          parseInstant(change.price.updatedAt) ??
+          (previous === undefined ? started : Date.parse(previous.generatedAt) + 1),
+      ).toISOString(),
       ppl: change.price.ppl,
       ...(change.previousPpl === undefined ? {} : { previousPpl: change.previousPpl }),
       ...(change.price.updatedAt === undefined ? {} : { updatedAt: change.price.updatedAt }),
+      ...(change.price.effectiveAt === undefined ? {} : { effectiveAt: change.price.effectiveAt }),
     }));
     if (changes.length > 0) await history.writeChanges(changes);
 

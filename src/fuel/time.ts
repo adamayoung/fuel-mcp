@@ -44,3 +44,26 @@ export function londonIso(iso: string | undefined): string | undefined {
   const abs = Math.abs(offsetMinutes);
   return `${day}T${time}${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
 }
+
+/**
+ * Milliseconds for a Fuel Finder timestamp, or undefined. Accepts ISO 8601 with a "T" or a space,
+ * with or without seconds, fraction and offset; one with no offset is read as UTC, so the result
+ * doesn't depend on the machine's time zone.
+ */
+export function parseInstant(text: string | undefined): number | undefined {
+  if (text === undefined) return undefined;
+  const m =
+    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?)\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec(
+      text.trim(),
+    );
+  if (m === null) return undefined;
+  const zone =
+    m[3] === undefined
+      ? 'Z'
+      : m[3].toUpperCase() === 'Z'
+        ? 'Z'
+        : m[3].replace(/^([+-]\d{2})(\d{2})$/, '$1:$2');
+  const time = (m[2] ?? '').replace(/(\.\d{3})\d+$/, '$1');
+  const ms = Date.parse(`${m[1]}T${time}${zone}`);
+  return Number.isFinite(ms) ? ms : undefined;
+}

@@ -36,12 +36,17 @@ export interface SnapshotStore {
 export interface PriceChangeRow {
   stationId: string;
   fuel: string;
-  /** When the new price took effect (Fuel Finder's timestamp, or when we saw it). ISO 8601. */
+  /**
+   * When the new price took effect, as a normalised UTC instant (toISOString), from Fuel Finder's
+   * effective time, else its updated time, else the previous snapshot's time.
+   */
   at: string;
   ppl: number;
   previousPpl?: number;
   /** price_last_updated, verbatim. */
   updatedAt?: string;
+  /** price_change_effective_timestamp, verbatim. */
+  effectiveAt?: string;
 }
 
 /** One day's prices across an area for one fuel: DailyStats table, partition = area. */

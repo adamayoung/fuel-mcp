@@ -1,11 +1,11 @@
 import { z } from 'zod';
-import { FUEL_TYPES, fuelLabel, KNOWN_FUELS, resolveFuel } from '../fuel/fuelTypes.js';
+import { FUEL_CODE, FUEL_TYPES, fuelLabel, KNOWN_FUELS, resolveFuel } from '../fuel/fuelTypes.js';
 import { distanceMiles, inUk } from '../fuel/geo.js';
 import { formatHours, isOpenAt } from '../fuel/hours.js';
 import { STALE_AFTER_MS, type FuelData } from '../fuel/store.js';
 import { londonIso, londonParts } from '../fuel/time.js';
 import type { Price, Station } from '../fuel/types.js';
-import type { Place } from '../location/postcodes.js';
+import { LocationError, type Place } from '../location/postcodes.js';
 import type { ToolContext } from '../mcp/context.js';
 import { ToolInputError } from './result.js';
 
@@ -106,8 +106,29 @@ export async function resolveLocation(
   const place: Place =
     coords?.[1] !== undefined && coords[2] !== undefined
       ? { lat: Number(coords[1]), lon: Number(coords[2]), label: 'home' }
-      : await context.postcodes.lookup(home);
+      : await lookupHome(context, home);
   return { ...place, label: 'home', source: 'home' };
+}
+
+/**
+ * Look up HOME_LOCATION. The lookup's own errors quote what was looked up, and the home location
+ * is personal, so they are replaced with fixed words.
+ */
+async function lookupHome(context: ToolContext, home: string): Promise<Place> {
+  try {
+    return await context.postcodes.lookup(home);
+  } catch (error) {
+    if (error instanceof LocationError && error.kind === 'upstream') {
+      throw new LocationError(
+        'upstream',
+        'The postcode lookup service is not answering, so the home location could not be found. Try again, or send a postcode or lat and lon.',
+      );
+    }
+    throw new ToolInputError(
+      'invalid',
+      "The server's home location setting could not be found. Ask the user for a postcode or town, or send lat and lon.",
+    );
+  }
 }
 
 /** What the answer says about the location: never the home postcode itself. */
@@ -123,7 +144,7 @@ export function fuelFor(context: ToolContext, input: string | undefined): string
   const code = resolveFuel(input);
   if (code !== undefined) return code;
   // Codes Fuel Finder may add later pass through if they look like codes.
-  if (/^[A-Z][A-Z0-9_]{1,30}$/.test(input.trim())) return input.trim();
+  if (FUEL_CODE.test(input.trim())) return input.trim();
   throw new ToolInputError(
     'invalid',
     `Unknown fuel "${input.slice(0, 40)}". Use one of: ${fuelChoices}.`,

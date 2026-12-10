@@ -1,5 +1,5 @@
 import { londonParts } from './time.js';
-import type { DayHours, Station } from './types.js';
+import type { DayHours, Station, Weekday } from './types.js';
 
 /**
  * Whether a station is open at `ms`, from its usual weekly hours (UK time). Undefined when we
@@ -9,16 +9,38 @@ import type { DayHours, Station } from './types.js';
 export function isOpenAt(station: Station, ms: number): boolean | undefined {
   if (station.temporarilyClosed === true || station.permanentlyClosed === true) return false;
   const { weekday, time } = londonParts(ms);
+  const t = time.slice(0, 5);
+  // Yesterday's hours may run past midnight into today, e.g. Monday 06:00 to 01:00.
+  const yesterday = window(
+    station.openingTimes?.days[WEEKDAYS[(WEEKDAYS.indexOf(weekday) + 6) % 7] ?? weekday],
+  );
+  if (yesterday !== undefined && yesterday.o > yesterday.c && t < yesterday.c) return true;
   const hours = station.openingTimes?.days[weekday];
   if (hours === undefined) return undefined;
   if (hours.is24Hours === true) return true;
+  const today = window(hours);
+  if (today === undefined) return undefined;
+  const { o, c } = today;
+  // Past midnight: open from o today; the hours after midnight belong to tomorrow.
+  return o < c ? t >= o && t < c : t >= o;
+}
+
+const WEEKDAYS: readonly Weekday[] = [
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+];
+
+/** "HH:MM" open and close, or undefined for 24 hours, no hours or Fuel Finder's 00:00-00:00. */
+function window(hours: DayHours | undefined): { o: string; c: string } | undefined {
+  if (hours === undefined || hours.is24Hours === true) return undefined;
   const { open, close } = hours;
   if (open === undefined || close === undefined || open === close) return undefined;
-  const o = open.slice(0, 5);
-  const c = close.slice(0, 5);
-  const t = time.slice(0, 5);
-  // Past midnight, e.g. 06:00 to 01:00.
-  return o < c ? t >= o && t < c : t >= o || t < c;
+  return { o: open.slice(0, 5), c: close.slice(0, 5) };
 }
 
 /** "06:00-23:00", "24 hours" or undefined, for compact answers. */

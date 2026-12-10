@@ -10,6 +10,7 @@ import {
   locationInput,
   locationView,
   priceView,
+  radiusInput,
   resolveLocation,
   stationsNear,
   stationSummary,
@@ -35,7 +36,7 @@ export const pricesTools: ToolModule = {
         inputSchema: {
           ...locationInput,
           fuel: fuelInput.optional(),
-          radiusMiles: z.number().min(0.5).max(25).default(5).describe('Search radius in miles.'),
+          radiusMiles: radiusInput,
           limit: z.number().int().min(1).max(20).default(5).describe('How many forecourts.'),
           openNow: z
             .boolean()
@@ -126,7 +127,7 @@ export const pricesTools: ToolModule = {
           'get_station for one forecourt in full.',
         inputSchema: {
           ...locationInput,
-          radiusMiles: z.number().min(0.5).max(15).default(3).describe('Search radius in miles.'),
+          radiusMiles: radiusInput,
           limit: z.number().int().min(1).max(25).default(10).describe('How many forecourts.'),
         },
         annotations: READ_ONLY,
@@ -161,12 +162,12 @@ export const pricesTools: ToolModule = {
         title: 'Local price spread',
         description:
           'Price spread around a place for each fuel (or one): lowest, quartile, median and ' +
-          'highest, with the cheapest forecourt and the UK median to compare. Answers "is 139.9p ' +
+          'highest, with the cheapest forecourt (name, distance and price) and the UK median to compare. Answers "is 139.9p ' +
           'good round here?" or "how do prices here compare with the rest of the UK?".',
         inputSchema: {
           ...locationInput,
           fuel: fuelInput.optional().describe('One fuel only (code or name). Default: every fuel.'),
-          radiusMiles: z.number().min(1).max(30).default(10).describe('Area radius in miles.'),
+          radiusMiles: radiusInput,
         },
         annotations: READ_ONLY,
       },
@@ -177,13 +178,16 @@ export const pricesTools: ToolModule = {
           const location = await resolveLocation(context, args);
           const near = stationsNear(data, location.lat, location.lon, args.radiusMiles);
 
-          const local = new Map<string, { ppl: number; id: string }[]>();
-          for (const { station } of near) {
+          const local = new Map<
+            string,
+            { ppl: number; station: (typeof near)[number]['station']; distance: number }[]
+          >();
+          for (const { station, distance } of near) {
             if (station.temporarilyClosed === true) continue;
             for (const [fuel, price] of Object.entries(data.pricesFor(station.id))) {
               if (only !== undefined && fuel !== only) continue;
               const list = local.get(fuel) ?? [];
-              list.push({ ppl: price.ppl, id: station.id });
+              list.push({ ppl: price.ppl, station, distance });
               local.set(fuel, list);
             }
           }
@@ -200,12 +204,21 @@ export const pricesTools: ToolModule = {
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([fuel, list]) => {
               const summary = summarise(list.map((x) => x.ppl));
-              const cheapest = [...list].sort((a, b) => a.ppl - b.ppl)[0];
+              const cheapest = [...list].sort(
+                (a, b) => a.ppl - b.ppl || a.distance - b.distance,
+              )[0];
               return {
                 fuel,
                 fuelLabel: fuelLabel(fuel),
                 ...summary,
-                ...(cheapest === undefined ? {} : { cheapestStationId: cheapest.id }),
+                ...(cheapest === undefined
+                  ? {}
+                  : {
+                      cheapest: {
+                        ...stationSummary(context, cheapest.station, cheapest.distance),
+                        pricePpl: cheapest.ppl,
+                      },
+                    }),
                 ...(national.has(fuel)
                   ? { ukMedianPpl: summarise(national.get(fuel) ?? [])?.medianPpl }
                   : {}),

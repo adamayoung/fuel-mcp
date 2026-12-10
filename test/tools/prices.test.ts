@@ -26,20 +26,31 @@ describe('get_cheapest_fuel', () => {
     expect(t.lines.join('\n')).not.toContain(HOME);
   });
 
-  it('keeps both Fuel Finder timestamps and flags week-old prices stale', async () => {
+  it('keeps both Fuel Finder timestamps, gives the age and flags prices over 72 hours stale', async () => {
     const t = await connect();
     const { data } = await t.call('get_cheapest_fuel');
     const supermarket = data.results.find((r: { stationId: string }) => r.stationId === id(2));
     expect(supermarket).toMatchObject({
       priceLastUpdated: '2026-11-20T07:12:00.000Z',
+      priceAgeDays: 19.2,
       stale: true,
     });
     const cheap = data.results.find((r: { stationId: string }) => r.stationId === id(1));
     expect(cheap).toMatchObject({
       priceLastUpdated: '2026-12-09T07:12:00.000Z',
       priceChangeEffective: '2026-12-09T07:00:00.000Z',
+      priceAgeDays: 0.2,
     });
     expect(cheap.stale).toBeUndefined();
+    // 76 hours old: stale. 70 hours: not yet.
+    const later = await connect({ now: Date.parse('2026-12-12T11:12:00Z') });
+    const { data: old } = await later.call('get_cheapest_fuel');
+    const cheapLater = old.results.find((r: { stationId: string }) => r.stationId === id(1));
+    expect(cheapLater).toMatchObject({ priceAgeDays: 3.2, stale: true });
+    const sooner = await connect({ now: Date.parse('2026-12-12T05:12:00Z') });
+    const { data: fresh } = await sooner.call('get_cheapest_fuel');
+    const cheapSooner = fresh.results.find((r: { stationId: string }) => r.stationId === id(1));
+    expect(cheapSooner.stale).toBeUndefined();
   });
 
   it('takes fuel names, openNow and amenity filters', async () => {
@@ -138,9 +149,15 @@ describe('get_area_prices', () => {
         p25Ppl: 126.9,
         medianPpl: 127.9,
         maxPpl: 129.9,
-        cheapestStationId: id(3),
+        cheapest: expect.objectContaining({
+          stationId: id(3),
+          name: 'Night Closed',
+          distanceMiles: 2.1,
+          pricePpl: 125.9,
+        }),
         ukMedianPpl: 126.9,
       },
     ]);
+    expect(data.radiusMiles).toBe(5);
   });
 });

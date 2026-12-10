@@ -31,37 +31,51 @@ describe('get_price_history', () => {
     expect(data.current.pricePpl).toBe(129.9);
   });
 
-  it('gives daily area stats with the UK median, for home', async () => {
+  it('rebuilds daily prices from forecourts within the radius, with the UK median', async () => {
     const t = await connect();
-    const row = (area: string, day: string, median: number) => ({
-      area,
-      fuel: 'E10',
-      day,
-      stations: 10,
-      minPpl: median - 5,
-      p25Ppl: median - 2,
-      medianPpl: median,
-      maxPpl: median + 5,
-    });
-    await t.history.writeDailyStats([
-      row('TT', '2026-12-07', 130),
-      row('TT', '2026-12-08', 129),
-      row('UK', '2026-12-08', 131),
-      row('TT', '2026-10-01', 150),
-    ]);
-    const { data } = await t.call('get_price_history', { days: 7 });
-    expect(data.area).toBe('TT');
-    expect(data.daily).toEqual([
-      { date: '2026-12-07', stations: 10, minPpl: 125, medianPpl: 130, maxPpl: 135 },
+    await t.history.writeChanges([
+      // Cheap Fuels: 132.9 since November, 129.9 from 7 Dec.
+      { stationId: id(1), fuel: 'E10', at: '2026-11-01T08:00:00.000Z', ppl: 132.9 },
       {
-        date: '2026-12-08',
-        stations: 10,
-        minPpl: 124,
-        medianPpl: 129,
-        maxPpl: 134,
-        ukMedianPpl: 131,
+        stationId: id(1),
+        fuel: 'E10',
+        at: '2026-12-07T08:00:00.000Z',
+        ppl: 129.9,
+        previousPpl: 132.9,
+      },
+      // Big Supermarket: first seen on 8 Dec.
+      { stationId: id(2), fuel: 'E10', at: '2026-12-08T09:00:00.000Z', ppl: 127.9 },
+      // Far Away is outside the radius and must not count.
+      { stationId: id(4), fuel: 'E10', at: '2026-11-01T08:00:00.000Z', ppl: 99.9 },
+    ]);
+    await t.history.writeDailyStats([
+      {
+        area: 'UK',
+        fuel: 'E10',
+        day: '2026-12-08',
+        stations: 8000,
+        minPpl: 110,
+        p25Ppl: 125,
+        medianPpl: 131,
+        maxPpl: 160,
       },
     ]);
+    const { data } = await t.call('get_price_history', { days: 3 });
+    expect(data.radiusMiles).toBe(5);
+    expect(data.daily).toEqual([
+      { date: '2026-12-06', stations: 1, minPpl: 132.9, medianPpl: 132.9, maxPpl: 132.9 },
+      { date: '2026-12-07', stations: 1, minPpl: 129.9, medianPpl: 129.9, maxPpl: 129.9 },
+      {
+        date: '2026-12-08',
+        stations: 2,
+        minPpl: 127.9,
+        medianPpl: 128.9,
+        maxPpl: 129.9,
+        ukMedianPpl: 131,
+      },
+      { date: '2026-12-09', stations: 2, minPpl: 127.9, medianPpl: 128.9, maxPpl: 129.9 },
+    ]);
+    expect(JSON.stringify(data)).not.toContain('99.9');
   });
 
   it('says history is still building', async () => {
@@ -69,5 +83,11 @@ describe('get_price_history', () => {
     const { data } = await t.call('get_price_history', { postcode: 'TT1' });
     expect(data.daily).toEqual([]);
     expect(data.note).toContain('one day at a time');
+    const far = await t.call('get_price_history', {
+      postcode: 'TT1',
+      radiusMiles: 0.5,
+      fuel: 'HVO',
+    });
+    expect(far.data.note).toContain('Try a bigger radius');
   });
 });

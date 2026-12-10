@@ -51,7 +51,7 @@ field removed). Symptoms: `upstream` errors, or `rejectedPrices` climbing in the
 
 - **Re-running `setup.sh`.** Always pass `PLAN_ID` and `CUSTOM_DOMAIN`. Without the domain,
   `PUBLIC_URL` goes back to the azurewebsites host, the OAuth issuer changes and every client's
-  sign-in breaks. `HOME_LOCATION`, `DEFAULT_FUEL` and `OAUTH_REDIRECT_URIS` are kept from the live
+  sign-in breaks. `DEFAULT_FUEL` and `OAUTH_REDIRECT_URIS` are kept from the live
   app when unset.
 - **Key Vault references cache failures.** If an app setting referenced a secret before it
   existed, App Service caches "secret not found" for up to a day, and a restart doesn't clear

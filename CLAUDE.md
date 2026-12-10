@@ -35,9 +35,11 @@ deploy.
 2. **Secrets never logged or returned:** `FUEL_FINDER_CLIENT_SECRET`, Fuel Finder access tokens,
    `SIGN_IN_PASSPHRASE`, `OAUTH_TOKEN_KEY`. Fuel Finder's and Azure's error text is never passed
    through (`FuelFinderError`, `StorageError` carry our words). `no-console` is a lint error.
-3. **`HOME_LOCATION` is personal.** Never in a tool result (answers say "home"), log line,
-   audit line, test fixture or commit. The repo is public: use placeholders (`TT1 1AA`,
-   `fuel.example.com`), never a real postcode, domain, email or Azure resource id.
+3. **No home location.** The server has no default place: every area tool needs a postcode,
+   town or lat/lon, and `SERVER_INSTRUCTIONS` tells the assistant to pass the user's home or
+   current location. Don't add one back. Places are never in an audit line. The repo is public:
+   use placeholders (`TT1 1AA`, `fuel.example.com`), never a real postcode, domain, email or
+   Azure resource id.
 4. **Fair Use display rules.** Rank only by price, then price freshness, then distance (never brand). Never hide or alter prices or
    timestamps: show `priceLastUpdated` and `priceChangeEffective` verbatim. Every answer carries
    `envelope()` (`asOf`, `attribution`, `reportDiscrepancyUrl`).

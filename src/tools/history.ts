@@ -33,7 +33,7 @@ export const historyTools: ToolModule = {
         title: 'Price history',
         description:
           'How prices have moved. With stationId: every price change at that forecourt for one ' +
-          'fuel. With a place (or nothing, for home): the daily lowest, median and highest price ' +
+          'fuel. With a place: the daily lowest, median and highest price ' +
           'across the forecourts within radiusMiles (only days on which all of them have a known price), ' +
           'how many changed price each day, and today\'s UK median. Answers "has diesel gone up this ' +
           'week?" or "is the Tesco cheaper than last month?". History starts when this server ' +
@@ -198,7 +198,6 @@ export const historyTools: ToolModule = {
               rows: daily.length,
               stations: near.length,
               days: args.days,
-              home: location.source === 'home',
             },
           );
         }),

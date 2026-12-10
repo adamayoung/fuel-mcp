@@ -60,7 +60,7 @@ describe('get_price_history', () => {
         maxPpl: 160,
       },
     ]);
-    const { data } = await t.call('get_price_history', { days: 3 });
+    const { data } = await t.call('get_price_history', { postcode: 'TT1 1AA', days: 3 });
     expect(data.radiusMiles).toBe(5);
     // Only from 8 Dec, when both forecourts have a known price: the Big Supermarket joining on
     // 8 Dec must not look like a price change.

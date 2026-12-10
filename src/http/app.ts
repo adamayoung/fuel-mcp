@@ -147,7 +147,7 @@ export function createApp(config: Config, deps: AppDependencies): Express {
         fuel,
         history,
         postcodes,
-        defaults: { fuel: config.defaultFuel, homeLocation: config.homeLocation },
+        defaults: { fuel: config.defaultFuel },
         now,
         logger: requestLogger,
         client,

@@ -45,8 +45,9 @@ MCP clients ──OAuth──> fuel-mcp (App Service container) <─────
 | `get_price_history`    | A forecourt's price changes, or the daily spread within a radius |
 | `get_data_status`      | How fresh the data is and whether the last refresh worked        |
 
-Places are a postcode, outcode, town name or `lat`/`lon`. With no place, tools use
-`HOME_LOCATION`. Every tool that searches an area defaults to a 5-mile radius (`radiusMiles`,
+Places are a postcode, outcode, town name or `lat`/`lon`. The server has no home location: the
+assistant passes where the user is (their home or current location), and asks if it doesn't
+know. Every tool that searches an area defaults to a 5-mile radius (`radiusMiles`,
 up to 25). Area price history is rebuilt from the change rows of the forecourts in that radius, and only
 covers days on which all of them have a known price, with `stationsChanged` per day and today's
 UK median (`ukMedianPplNow`). Fuels are codes (`E10`, `E5`, `B7_STANDARD`, `B7_PREMIUM`, `B10`, `HVO`) or

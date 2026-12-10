@@ -1,0 +1,6 @@
+{
+  "name": "fuel-mcp-collector",
+  "private": true,
+  "description": "Deployment manifest for the collector Function. The code is bundled into dist/index.js.",
+  "main": "dist/index.js"
+}

@@ -1,0 +1,234 @@
+import { z } from 'zod';
+import { fuelLabel } from '../fuel/fuelTypes.js';
+import { isOpenAt } from '../fuel/hours.js';
+import { round1, summarise } from '../fuel/stats.js';
+import { jsonResult, READ_ONLY, runTool } from './result.js';
+import {
+  envelope,
+  fuelFor,
+  fuelInput,
+  locationInput,
+  locationView,
+  priceView,
+  resolveLocation,
+  stationsNear,
+  stationSummary,
+} from './shared.js';
+import type { ToolModule } from './types.js';
+
+const TANK_LITRES = 50;
+
+/** Current prices near a place: the cheapest, everything nearby, and the local spread. */
+export const pricesTools: ToolModule = {
+  name: 'prices',
+  register(server, context) {
+    server.registerTool(
+      'get_cheapest_fuel',
+      {
+        title: 'Cheapest fuel nearby',
+        description:
+          'Find the cheapest forecourts for one fuel near a place, ranked by price then distance. ' +
+          'Answers "where is the cheapest diesel near me?" or "cheapest petrol in York". With no ' +
+          "location it uses the server's home location. Each result shows how it compares with the " +
+          'local median. Use list_nearby_stations for every station nearby, get_area_prices for ' +
+          'whether a price is good.',
+        inputSchema: {
+          ...locationInput,
+          fuel: fuelInput.optional(),
+          radiusMiles: z.number().min(0.5).max(25).default(5).describe('Search radius in miles.'),
+          limit: z.number().int().min(1).max(20).default(5).describe('How many forecourts.'),
+          openNow: z
+            .boolean()
+            .default(false)
+            .describe('Leave out forecourts known to be closed right now (UK time).'),
+          amenity: z
+            .string()
+            .trim()
+            .max(40)
+            .optional()
+            .describe('Only forecourts with this amenity, e.g. adblue_pumps, car_wash.'),
+        },
+        annotations: READ_ONLY,
+      },
+      (args) =>
+        runTool(context, 'get_cheapest_fuel', async () => {
+          const data = context.fuel.data();
+          const fuel = fuelFor(context, args.fuel);
+          const location = await resolveLocation(context, args);
+          const near = stationsNear(data, location.lat, location.lon, args.radiusMiles);
+          const now = context.now();
+          const priced = near.flatMap(({ station, distance }) => {
+            const price = data.pricesFor(station.id)[fuel];
+            return price === undefined ? [] : [{ station, distance, price }];
+          });
+          const median = summarise(priced.map((p) => p.price.ppl))?.medianPpl;
+          const amenity = args.amenity?.toLowerCase().replace(/\s+/g, '_');
+          const candidates = priced.filter(
+            ({ station }) =>
+              (!args.openNow || isOpenAt(station, now) !== false) &&
+              station.temporarilyClosed !== true &&
+              (amenity === undefined || station.amenities.includes(amenity)),
+          );
+          candidates.sort((a, b) => a.price.ppl - b.price.ppl || a.distance - b.distance);
+          const results = candidates
+            .slice(0, args.limit)
+            .map(({ station, distance, price }, i) => ({
+              rank: i + 1,
+              ...stationSummary(context, station, distance),
+              ...priceView(context, fuel, price),
+              ...(median === undefined ? {} : { vsLocalMedianPpl: round1(price.ppl - median) }),
+            }));
+          const cheapest = results[0];
+          return jsonResult(
+            {
+              fuel,
+              fuelLabel: fuelLabel(fuel),
+              location: locationView(location),
+              radiusMiles: args.radiusMiles,
+              stationsCompared: priced.length,
+              ...(median === undefined ? {} : { localMedianPpl: median }),
+              ...(cheapest === undefined || median === undefined
+                ? {}
+                : {
+                    [`savingFor${TANK_LITRES}LitresVsMedianGbp`]: round2(
+                      ((median - cheapest.pricePpl) * TANK_LITRES) / 100,
+                    ),
+                  }),
+              results,
+              ...(results.length === 0
+                ? {
+                    note:
+                      priced.length === 0
+                        ? `No forecourt within ${args.radiusMiles} miles reports ${fuelLabel(fuel)}. Try a bigger radius.`
+                        : 'No forecourt matched the filters. Try without openNow or amenity.',
+                  }
+                : {}),
+              ...envelope(context, data),
+            },
+            {
+              results: results.length,
+              compared: priced.length,
+              fuel,
+              home: location.source === 'home',
+            },
+          );
+        }),
+    );
+
+    server.registerTool(
+      'list_nearby_stations',
+      {
+        title: 'Forecourts nearby',
+        description:
+          'List forecourts near a place, nearest first, with every fuel they sell and its price. ' +
+          'Answers "what petrol stations are near me?" or "how much is fuel at the Tesco in ' +
+          'York?" (read the names from the list). Use get_cheapest_fuel to rank by price, ' +
+          'get_station for one forecourt in full.',
+        inputSchema: {
+          ...locationInput,
+          radiusMiles: z.number().min(0.5).max(15).default(3).describe('Search radius in miles.'),
+          limit: z.number().int().min(1).max(25).default(10).describe('How many forecourts.'),
+        },
+        annotations: READ_ONLY,
+      },
+      (args) =>
+        runTool(context, 'list_nearby_stations', async () => {
+          const data = context.fuel.data();
+          const location = await resolveLocation(context, args);
+          const near = stationsNear(data, location.lat, location.lon, args.radiusMiles);
+          const stations = near.slice(0, args.limit).map(({ station, distance }) => ({
+            ...stationSummary(context, station, distance),
+            prices: Object.entries(data.pricesFor(station.id))
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([fuel, price]) => priceView(context, fuel, price)),
+          }));
+          return jsonResult(
+            {
+              location: locationView(location),
+              radiusMiles: args.radiusMiles,
+              stationsInRadius: near.length,
+              stations,
+              ...envelope(context, data),
+            },
+            { results: stations.length, inRadius: near.length, home: location.source === 'home' },
+          );
+        }),
+    );
+
+    server.registerTool(
+      'get_area_prices',
+      {
+        title: 'Local price spread',
+        description:
+          'Price spread around a place for each fuel (or one): lowest, quartile, median and ' +
+          'highest, with the cheapest forecourt and the UK median to compare. Answers "is 139.9p ' +
+          'good round here?" or "how do prices here compare with the rest of the UK?".',
+        inputSchema: {
+          ...locationInput,
+          fuel: fuelInput.optional().describe('One fuel only (code or name). Default: every fuel.'),
+          radiusMiles: z.number().min(1).max(30).default(10).describe('Area radius in miles.'),
+        },
+        annotations: READ_ONLY,
+      },
+      (args) =>
+        runTool(context, 'get_area_prices', async () => {
+          const data = context.fuel.data();
+          const only = args.fuel === undefined ? undefined : fuelFor(context, args.fuel);
+          const location = await resolveLocation(context, args);
+          const near = stationsNear(data, location.lat, location.lon, args.radiusMiles);
+
+          const local = new Map<string, { ppl: number; id: string }[]>();
+          for (const { station } of near) {
+            if (station.temporarilyClosed === true) continue;
+            for (const [fuel, price] of Object.entries(data.pricesFor(station.id))) {
+              if (only !== undefined && fuel !== only) continue;
+              const list = local.get(fuel) ?? [];
+              list.push({ ppl: price.ppl, id: station.id });
+              local.set(fuel, list);
+            }
+          }
+          const national = new Map<string, number[]>();
+          for (const station of data.stations) {
+            for (const [fuel, price] of Object.entries(data.pricesFor(station.id))) {
+              if (!local.has(fuel)) continue;
+              const list = national.get(fuel) ?? [];
+              list.push(price.ppl);
+              national.set(fuel, list);
+            }
+          }
+          const fuels = [...local.entries()]
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([fuel, list]) => {
+              const summary = summarise(list.map((x) => x.ppl));
+              const cheapest = [...list].sort((a, b) => a.ppl - b.ppl)[0];
+              return {
+                fuel,
+                fuelLabel: fuelLabel(fuel),
+                ...summary,
+                ...(cheapest === undefined ? {} : { cheapestStationId: cheapest.id }),
+                ...(national.has(fuel)
+                  ? { ukMedianPpl: summarise(national.get(fuel) ?? [])?.medianPpl }
+                  : {}),
+              };
+            });
+          return jsonResult(
+            {
+              location: locationView(location),
+              radiusMiles: args.radiusMiles,
+              stationsInRadius: near.length,
+              fuels,
+              ...(fuels.length === 0
+                ? { note: 'No prices reported in this area. Try a bigger radius.' }
+                : {}),
+              ...envelope(context, data),
+            },
+            { fuels: fuels.length, inRadius: near.length, home: location.source === 'home' },
+          );
+        }),
+    );
+  },
+};
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}

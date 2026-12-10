@@ -1,15 +1,18 @@
 import { z } from 'zod';
 import { fuelLabel } from '../fuel/fuelTypes.js';
-import { postcodeArea } from '../fuel/geo.js';
 import { londonParts } from '../fuel/time.js';
 import { jsonResult, READ_ONLY, runTool, ToolInputError } from './result.js';
+import type { PriceChangeRow } from '../storage/types.js';
+import { summarise } from '../fuel/stats.js';
 import {
+  DEFAULT_RADIUS_MILES,
   envelope,
   fuelFor,
   fuelInput,
   locationInput,
   locationView,
   priceView,
+  radiusInput,
   resolveLocation,
   STATION_ID,
   stationsNear,
@@ -18,6 +21,8 @@ import {
 import type { ToolModule } from './types.js';
 
 const DAY = 24 * 60 * 60_000;
+/** Most forecourts an area history reads, nearest first: one table query each. */
+const MAX_AREA_STATIONS = 40;
 
 export const historyTools: ToolModule = {
   name: 'history',
@@ -29,7 +34,7 @@ export const historyTools: ToolModule = {
         description:
           'How prices have moved. With stationId: every price change at that forecourt for one ' +
           'fuel. With a place (or nothing, for home): the daily lowest, median and highest price ' +
-          'in that postcode area (e.g. YO) and across the UK. Answers "has diesel gone up this ' +
+          'across the forecourts within radiusMiles, with the UK median to compare. Answers "has diesel gone up this ' +
           'week?" or "is the Tesco cheaper than last month?". History starts when this server ' +
           'started recording, so early on it is short.',
         inputSchema: {
@@ -38,6 +43,9 @@ export const historyTools: ToolModule = {
           ),
           ...locationInput,
           fuel: fuelInput.optional(),
+          radiusMiles: radiusInput.describe(
+            `For an area: forecourts within this many miles (default ${DEFAULT_RADIUS_MILES}).`,
+          ),
           days: z.number().int().min(1).max(90).default(14).describe('How many days back.'),
         },
         annotations: READ_ONLY,
@@ -95,40 +103,62 @@ export const historyTools: ToolModule = {
           }
 
           const location = await resolveLocation(context, args);
-          // The location's own postcode area, or the nearest forecourt's.
-          const area =
-            postcodeArea(location.postcode) ??
-            postcodeArea(
-              stationsNear(data, location.lat, location.lon, 15)[0]?.station.address.postcode,
-            );
+          // The nearest forecourts selling this fuel. Each one's change rows rebuild its closing
+          // price per day; the first row recorded for a forecourt is its price since then.
+          const near = stationsNear(data, location.lat, location.lon, args.radiusMiles)
+            .filter(({ station }) => data.pricesFor(station.id)[fuel] !== undefined)
+            .slice(0, MAX_AREA_STATIONS);
           const sinceDay = londonParts(sinceMs).day;
-          const [areaRows, ukRows] = await Promise.all([
-            area === undefined ? Promise.resolve([]) : history.dailyStats(area, fuel, sinceDay),
+          const [perStation, ukRows] = await Promise.all([
+            Promise.all(near.map(({ station }) => history.stationChanges(station.id, fuel, ''))),
             history.dailyStats('UK', fuel, sinceDay),
           ]);
           const uk = new Map(ukRows.map((row) => [row.day, row.medianPpl]));
-          const daily = (areaRows.length > 0 ? areaRows : ukRows).map((row) => ({
-            date: row.day,
-            stations: row.stations,
-            minPpl: row.minPpl,
-            medianPpl: row.medianPpl,
-            maxPpl: row.maxPpl,
-            ...(areaRows.length > 0 && uk.has(row.day) ? { ukMedianPpl: uk.get(row.day) } : {}),
-          }));
+          const days = dayRange(sinceDay, londonParts(context.now()).day);
+          const daily = days.flatMap((day) => {
+            const prices = perStation.flatMap((rows) => {
+              const ppl = closingPrice(rows, day);
+              return ppl === undefined ? [] : [ppl];
+            });
+            const summary = summarise(prices);
+            if (summary === undefined) return [];
+            return [
+              {
+                date: day,
+                stations: summary.stations,
+                minPpl: summary.minPpl,
+                medianPpl: summary.medianPpl,
+                maxPpl: summary.maxPpl,
+                ...(uk.has(day) ? { ukMedianPpl: uk.get(day) } : {}),
+              },
+            ];
+          });
           return jsonResult(
             {
               location: locationView(location),
-              area: areaRows.length > 0 ? area : 'UK',
+              radiusMiles: args.radiusMiles,
+              stationsInRadius: near.length,
               fuel,
               fuelLabel: fuelLabel(fuel),
               days: args.days,
               daily,
               ...(daily.length === 0
-                ? { note: 'No daily history recorded yet. It builds up one day at a time.' }
-                : {}),
+                ? {
+                    note:
+                      near.length === 0
+                        ? `No forecourt within ${args.radiusMiles} miles reports ${fuelLabel(fuel)}. Try a bigger radius.`
+                        : 'No history recorded here yet. It builds up one day at a time.',
+                  }
+                : { note: "The last day is today's prices so far." }),
               ...envelope(context, data),
             },
-            { mode: 'area', rows: daily.length, days: args.days, home: location.source === 'home' },
+            {
+              mode: 'area',
+              rows: daily.length,
+              stations: near.length,
+              days: args.days,
+              home: location.source === 'home',
+            },
           );
         }),
     );
@@ -137,4 +167,26 @@ export const historyTools: ToolModule = {
 
 function round1(value: number): number {
   return Math.round(value * 10) / 10;
+}
+
+/** The price a forecourt closed a UK day on: its last change on or before that day. */
+function closingPrice(rows: readonly PriceChangeRow[], day: string): number | undefined {
+  let ppl: number | undefined;
+  for (const row of rows) {
+    const at = Date.parse(row.at);
+    if (!Number.isFinite(at) || londonParts(at).day > day) break;
+    ppl = row.ppl;
+  }
+  return ppl;
+}
+
+/** Every yyyy-MM-dd from `first` to `last`, inclusive. */
+function dayRange(first: string, last: string): string[] {
+  const days: string[] = [];
+  for (let d = Date.parse(`${first}T12:00:00Z`); ; d += DAY) {
+    const day = new Date(d).toISOString().slice(0, 10);
+    if (day > last) break;
+    days.push(day);
+  }
+  return days;
 }

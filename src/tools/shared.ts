@@ -16,7 +16,20 @@ export const ATTRIBUTION =
 export const REPORT_DISCREPANCY_URL =
   'https://www.gov.uk/guidance/report-an-error-in-fuel-prices-or-forecourt-details';
 /** A price not changed or confirmed for this long is flagged stale. */
-export const STALE_PRICE_MS = 7 * 24 * 60 * 60_000;
+export const STALE_PRICE_MS = 72 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+
+/** One default search radius for every tool that takes a place, so answers line up. */
+export const DEFAULT_RADIUS_MILES = 5;
+export const MAX_RADIUS_MILES = 25;
+
+/** The radiusMiles input every location tool shares. */
+export const radiusInput = z
+  .number()
+  .min(0.5)
+  .max(MAX_RADIUS_MILES)
+  .default(DEFAULT_RADIUS_MILES)
+  .describe(`Search radius in miles (default ${DEFAULT_RADIUS_MILES}).`);
 
 const fuelChoices = KNOWN_FUELS.map((code) => `${code} (${FUEL_TYPES[code].aliases[0]})`).join(
   ', ',
@@ -129,17 +142,24 @@ export function envelope(context: ToolContext, data: FuelData) {
   };
 }
 
-/** A price as answers show it: both Fuel Finder timestamps unchanged, plus a stale flag. */
+/**
+ * A price as answers show it: both Fuel Finder timestamps unchanged, how many days since the
+ * forecourt last updated or confirmed it, and `stale` once that is over 72 hours, so the
+ * assistant mentions it without being asked.
+ */
 export function priceView(context: ToolContext, fuel: string, price: Price) {
   const seen = Date.parse(price.updatedAt ?? price.effectiveAt ?? '');
-  const stale = Number.isFinite(seen) && context.now() - seen > STALE_PRICE_MS;
+  const age = Number.isFinite(seen) ? Math.max(0, context.now() - seen) : undefined;
   return {
     fuel,
     fuelLabel: fuelLabel(fuel),
     pricePpl: price.ppl,
     ...(price.updatedAt === undefined ? {} : { priceLastUpdated: price.updatedAt }),
     ...(price.effectiveAt === undefined ? {} : { priceChangeEffective: price.effectiveAt }),
-    ...(stale ? { stale: true } : {}),
+    ...(age === undefined ? {} : { priceAgeDays: Math.round((age / DAY_MS) * 10) / 10 }),
+    ...(age !== undefined && age > STALE_PRICE_MS
+      ? { stale: true, staleNote: 'Not updated by the forecourt for over 72 hours.' }
+      : {}),
   };
 }
 

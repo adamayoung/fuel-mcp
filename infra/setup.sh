@@ -219,8 +219,16 @@ for pair in "FUEL_FINDER_CLIENT_ID:$CLIENT_ID_SECRET:Fuel Finder client id" \
   fi
   unset value "$var"
 done
-[[ "${RESTART:-}" != "1" ]] || az webapp restart -g "$RESOURCE_GROUP" -n "$APP_NAME" -o none
-[[ "${RESTART_COLLECTOR:-}" != "1" ]] || az functionapp restart -g "$RESOURCE_GROUP" -n "$COLLECTOR_NAME" -o none
+# App Service caches a Key Vault reference that failed (e.g. "secret not found" before the secret
+# was written) for up to a day; a restart alone doesn't clear it. Refresh the references first.
+refresh_and_restart() { # refresh_and_restart SITE_NAME
+  az rest --method post -o none \
+    --url "https://management.azure.com/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Web/sites/$1/config/configreferences/appsettings/refresh?api-version=2022-03-01" \
+    || echo "    (could not refresh Key Vault references for $1; restarting anyway)"
+  az webapp restart -g "$RESOURCE_GROUP" -n "$1" -o none
+}
+[[ "${RESTART:-}" != "1" ]] || refresh_and_restart "$APP_NAME"
+[[ "${RESTART_COLLECTOR:-}" != "1" ]] || refresh_and_restart "$COLLECTOR_NAME"
 
 echo "==> GitHub environment $GH_ENVIRONMENT (main branch only) and Actions settings"
 gh api -X PUT "repos/$REPO/environments/$GH_ENVIRONMENT" --input - >/dev/null <<EOT

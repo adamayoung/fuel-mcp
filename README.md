@@ -56,16 +56,6 @@ names (petrol, diesel, super unleaded); the default is `DEFAULT_FUEL` (E10).
 Every answer carries `asOf`, the licence `attribution` and a `reportDiscrepancyUrl`, as the Fuel
 Finder Fair Use Policy asks. Results are ranked by price and distance only.
 
-### Cards in Claude and ChatGPT
-
-`get_cheapest_fuel`, `list_nearby_stations` and `get_station` link to an
-[MCP Apps](https://modelcontextprotocol.io/specification/draft/extensions/apps) view
-(`ui://fuel-mcp/station-cards.html`). Clients that support MCP Apps, such as Claude and ChatGPT,
-show the answer as station cards: price, distance, address, when the forecourt last updated the
-price (green today, amber once stale), whether it is open now, and a Directions link. The view is
-one self-contained HTML page with no external requests. Other clients ignore it and read the
-same JSON as before.
-
 ## Developing
 
 [docs/architecture.md](docs/architecture.md) explains how the collector and server fit together.

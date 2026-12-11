@@ -18,6 +18,7 @@ import {
   stationSummary,
 } from './shared.js';
 import type { ToolModule } from './types.js';
+import { STATION_CARDS_TOOL_META } from '../ui/stationCards.js';
 
 const TANK_LITRES = 50;
 
@@ -52,6 +53,7 @@ export const pricesTools: ToolModule = {
             .describe('Only forecourts with this amenity, e.g. adblue_pumps, car_wash.'),
         },
         annotations: READ_ONLY,
+        _meta: STATION_CARDS_TOOL_META,
       },
       (args) =>
         runTool(context, 'get_cheapest_fuel', async () => {
@@ -132,6 +134,7 @@ export const pricesTools: ToolModule = {
           limit: z.number().int().min(1).max(25).default(10).describe('How many forecourts.'),
         },
         annotations: READ_ONLY,
+        _meta: STATION_CARDS_TOOL_META,
       },
       (args) =>
         runTool(context, 'list_nearby_stations', async () => {

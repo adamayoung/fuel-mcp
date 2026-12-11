@@ -62,6 +62,13 @@ POST /mcp ─> request log ─> ALLOWED_HOSTS ─> bearer auth (sealed OAuth tok
 - `FuelStore` (`src/fuel/store.ts`) holds the parsed snapshot in memory and re-reads the blob
   only when its ETag changes. Before the first load, tools answer "still loading"; when storage
   is down, the last good snapshot keeps serving.
+- The station tools carry `_meta.ui.resourceUri` pointing at the MCP Apps view in
+  `src/ui/stationCards.ts`, registered as a resource in `createMcpServer`. The host fetches it,
+  renders it in a sandboxed iframe and posts the tool's `structuredContent` to it; the view
+  speaks the MCP Apps postMessage protocol by hand and builds the DOM with `textContent` only.
+  Its script is a string, so the type-check doesn't cover it: check the look in a browser
+  with a fake host (an iframe that answers `ui/initialize` and posts `ui/notifications/tool-result`)
+  after changing it.
 - Distances are haversine on the snapshot (`src/fuel/geo.ts`); Fuel Finder has no location
   search.
 

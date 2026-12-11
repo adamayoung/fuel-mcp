@@ -3,6 +3,7 @@ import { WEEKDAYS } from '../fuel/types.js';
 import { jsonResult, READ_ONLY, runTool, ToolInputError } from './result.js';
 import { addressLine, envelope, priceView, STATION_ID, stationSummary } from './shared.js';
 import type { ToolModule } from './types.js';
+import { STATION_CARDS_TOOL_META } from '../ui/stationCards.js';
 
 export const stationTools: ToolModule = {
   name: 'station',
@@ -17,6 +18,7 @@ export const stationTools: ToolModule = {
           'get_cheapest_fuel or list_nearby_stations.',
         inputSchema: { stationId: STATION_ID.describe('The 64-character stationId.') },
         annotations: READ_ONLY,
+        _meta: STATION_CARDS_TOOL_META,
       },
       (args) =>
         runTool(context, 'get_station', () => {

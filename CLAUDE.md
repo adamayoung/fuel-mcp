@@ -71,6 +71,7 @@ src/location/    postcodes.ts (postcodes.io: postcode, outcode, place -> lat/lon
 src/tools/       prices.ts, station.ts, history.ts, status.ts, shared.ts (location, envelope,
                  priceView, inputs), result.ts (READ_ONLY, runTool, jsonResult), index.ts
 src/mcp/         server.ts (SERVER_INSTRUCTIONS; rate limit + audit wrapper), context.ts
+src/ui/          stationCards.ts (MCP Apps view: station cards for the station tools)
 src/auth, oauth  passphrase sign-in on the tv-mcp stateless OAuth server
 src/http/app.ts  Express: /healthz (liveness + revision), /healthz/data (503 when data > 20 min
                  old; the uptime alert), POST /mcp

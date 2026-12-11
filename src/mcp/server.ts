@@ -3,6 +3,12 @@ import { annotationOf, auditToolCall } from '../audit/audit.js';
 import { callRefusalMessage, type ToolCallLimiter } from '../auth/callLimiter.js';
 import { errorResult } from '../tools/result.js';
 import { defaultToolModules, type ToolModule } from '../tools/index.js';
+import {
+  MCP_APP_MIME_TYPE,
+  STATION_CARDS_HTML,
+  STATION_CARDS_RESOURCE_META,
+  STATION_CARDS_URI,
+} from '../ui/stationCards.js';
 import { SERVER_NAME, SERVER_VERSION } from '../version.js';
 import type { ToolContext } from './context.js';
 
@@ -35,10 +41,38 @@ export function createMcpServer(
     { instructions: SERVER_INSTRUCTIONS },
   );
   wrapToolCalls(server, context, options.limiter);
+  registerUiResources(server);
   for (const module of modules) {
     module.register(server, context);
   }
   return server;
+}
+
+/**
+ * The MCP Apps view the station tools point at. Hosts without MCP Apps never read it; the
+ * tools' JSON text is the fallback.
+ */
+function registerUiResources(server: McpServer): void {
+  server.registerResource(
+    'station-cards',
+    STATION_CARDS_URI,
+    {
+      title: 'Fuel price cards',
+      description: 'Cards for cheapest fuel, nearby forecourts and one forecourt in full.',
+      mimeType: MCP_APP_MIME_TYPE,
+      _meta: STATION_CARDS_RESOURCE_META,
+    },
+    () => ({
+      contents: [
+        {
+          uri: STATION_CARDS_URI,
+          mimeType: MCP_APP_MIME_TYPE,
+          text: STATION_CARDS_HTML,
+          _meta: STATION_CARDS_RESOURCE_META,
+        },
+      ],
+    }),
+  );
 }
 
 /**

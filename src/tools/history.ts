@@ -37,7 +37,7 @@ export const historyTools: ToolModule = {
           `across the forecourts within radiusMiles (the nearest ${MAX_AREA_STATIONS} at most; ` +
           'only days on which all of them have a known price), ' +
           'the lowest and highest price at any time that day (intradayLowPpl, intradayHighPpl), ' +
-          'how many changed price during each day, even if they changed back, and today\'s UK ' +
+          "how many changed price during each day, even if they changed back, and today's UK " +
           'median. Answers "has diesel gone up this week?" or "is the Tesco cheaper than last ' +
           'month?". History starts when this server started recording, so early on it is short.',
         inputSchema: {

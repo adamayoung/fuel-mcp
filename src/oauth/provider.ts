@@ -27,6 +27,11 @@ import { fingerprint, randomId, type TokenSealer } from './sealer.js';
 const CODE_TTL_SECONDS = 60;
 const REQUEST_TTL_SECONDS = 15 * 60;
 const MAX_REDIRECT_URIS = 5;
+/**
+ * Longest sealed authorization request the sign-in form accepts. `state` is the only part a client
+ * can make this long: there is room for over 5,000 characters of it.
+ */
+export const MAX_SEALED_REQUEST_CHARS = 8192;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 // Payloads inside sealed tokens. Short keys keep the tokens small.
@@ -169,12 +174,17 @@ export class FuelOAuthProvider implements OAuthServerProvider {
       cid: fingerprint(client.client_id),
       r: params.redirectUri,
       cc: params.codeChallenge,
-      st: params.state?.slice(0, 1024),
+      st: params.state,
       n: client.client_name,
       exp: this.#seconds() + REQUEST_TTL_SECONDS,
     };
+    const sealed = this.#sealer.seal('request', request);
+    // Say so now, not after sign-in. Never shorten `state`: the client compares it exactly.
+    if (sealed.length > MAX_SEALED_REQUEST_CHARS) {
+      throw new InvalidRequestError('state is too long');
+    }
     sendSignInPage(res, 200, {
-      request: this.#sealer.seal('request', request),
+      request: sealed,
       redirectUri: request.r,
       clientName: request.n,
     });

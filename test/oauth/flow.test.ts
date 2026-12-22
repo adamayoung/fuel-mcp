@@ -77,6 +77,14 @@ function hidden(html: string, name: string): string {
   return value;
 }
 
+async function authorize(s: Setup, redirectUri: string, state: string) {
+  const client = (await register(s.app, [redirectUri])).body.client_id as string;
+  const { challenge } = pkce();
+  return request(s.app)
+    .get('/authorize')
+    .query(authorizeQuery(client, challenge, { redirect_uri: redirectUri, state }));
+}
+
 async function start(s: Setup) {
   const client = (await register(s.app)).body.client_id as string;
   const { verifier, challenge } = pkce();
@@ -153,6 +161,38 @@ describe('OAuth sign-in with the passphrase', () => {
       expect(logs).not.toContain(secret);
     }
     expect(logs).toContain('"event":"login"');
+  });
+
+  it('returns a long state whole', async () => {
+    const s = setup();
+    const state = 'a1-_'.repeat(1250);
+    const page = await authorize(s, CLAUDE, state);
+    expect(page.status).toBe(200);
+    const back = await login(s, hidden(page.text, 'request'), PASSPHRASE);
+    expect(back.status).toBe(303);
+    expect(new URL(back.headers.location as string).searchParams.get('state')).toBe(state);
+  });
+
+  it('refuses a state too long for the sign-in form before asking for the passphrase', async () => {
+    const s = setup();
+    const state = 'x'.repeat(7000);
+    const res = await authorize(s, CLAUDE, state);
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.location as string);
+    expect(location.origin + location.pathname).toBe(CLAUDE);
+    expect(location.searchParams.get('error')).toBe('invalid_request');
+    expect(location.searchParams.get('state')).toBe(state);
+  });
+
+  it.each([
+    ['http://localhost:4567/callback', "form-action 'self' http://localhost:4567;"],
+    ['http://127.0.0.1:4567/callback', "form-action 'self' http://127.0.0.1:4567;"],
+    // CSP can't express an IPv6 host.
+    ['http://[::1]:4567/callback', "form-action 'self' http:;"],
+  ])('lets the sign-in form redirect to %s', async (redirectUri, formAction) => {
+    const page = await authorize(setup(), redirectUri, 'xyz');
+    expect(page.status).toBe(200);
+    expect(page.headers['content-security-policy']).toContain(formAction);
   });
 
   it('shows the form again on a wrong passphrase and counts the failure', async () => {

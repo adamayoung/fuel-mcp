@@ -88,7 +88,15 @@ echo "==> Resource group $RESOURCE_GROUP"
 az group create --name "$RESOURCE_GROUP" --location "$LOCATION" -o none
 
 echo "==> App registration $APP_REG_NAME"
-CLIENT_ID="$(az ad app list --display-name "$APP_REG_NAME" --query '[0].appId' -o tsv)"
+# --display-name matches any app whose name starts with this, so keep exact matches only: the app
+# chosen here gets deploy rights.
+CLIENT_ID="$(az ad app list --display-name "$APP_REG_NAME" --query "[?displayName=='$APP_REG_NAME'].appId" -o tsv)"
+if [[ "$CLIENT_ID" == *$'\n'* ]]; then
+  echo "more than one app registration is named $APP_REG_NAME, so nothing was given access:" >&2
+  echo "$CLIENT_ID" >&2
+  echo "delete or rename the wrong ones, or set APP_REG_NAME to a different name" >&2
+  exit 1
+fi
 if [[ -z "$CLIENT_ID" ]]; then
   CLIENT_ID="$(az ad app create --display-name "$APP_REG_NAME" --sign-in-audience AzureADMyOrg --query appId -o tsv)"
 fi

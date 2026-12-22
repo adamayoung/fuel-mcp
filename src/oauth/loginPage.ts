@@ -17,7 +17,7 @@ export interface SignInPageOptions extends PageContext {
 export function sendSignInPage(res: Response, status: number, options: SignInPageOptions): void {
   // The POST answers with a redirect to the client's callback, and browsers apply form-action to
   // redirects after a form POST.
-  setPageHeaders(res, { redirectOrigin: new URL(options.redirectUri).origin });
+  setPageHeaders(res, { redirectSource: redirectSource(options.redirectUri) });
   res.status(status).type('html').send(renderSignInPage(options));
 }
 
@@ -36,10 +36,19 @@ export function sendMessagePage(
     .send(page(title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>${extra}`));
 }
 
-function setPageHeaders(res: Response, options: { redirectOrigin?: string; nonce?: string }): void {
+/**
+ * The CSP source for the client's callback. CSP has no syntax for IPv6 hosts, so browsers ignore
+ * `http://[::1]:port` and block the redirect; the http: scheme is the narrowest source that works.
+ */
+function redirectSource(redirectUri: string): string {
+  const { hostname, origin } = new URL(redirectUri);
+  return hostname === '[::1]' ? 'http:' : origin;
+}
+
+function setPageHeaders(res: Response, options: { redirectSource?: string; nonce?: string }): void {
   // form-action must allow the redirect target too: browsers apply it to the redirect after POST.
   const formAction =
-    options.redirectOrigin === undefined ? "'self'" : `'self' ${options.redirectOrigin}`;
+    options.redirectSource === undefined ? "'self'" : `'self' ${options.redirectSource}`;
   const script =
     options.nonce === undefined ? '' : `script-src 'nonce-${options.nonce}'; connect-src 'self'; `;
   res.setHeader(

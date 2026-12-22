@@ -12,7 +12,7 @@ import type { OAuthConfig } from '../config.js';
 import type { Logger } from '../util/logger.js';
 import type { Passphrase } from '../auth/passphrase.js';
 import { sendMessagePage, sendSignInPage } from './loginPage.js';
-import { FuelOAuthProvider } from './provider.js';
+import { FuelOAuthProvider, MAX_SEALED_REQUEST_CHARS } from './provider.js';
 import { TokenSealer } from './sealer.js';
 
 const RESOURCE_NAME = 'Fuel MCP: UK fuel prices';
@@ -35,7 +35,7 @@ export interface OAuthServerOptions {
 }
 
 const SignInForm = z.object({
-  request: z.string().min(1).max(4096),
+  request: z.string().min(1).max(MAX_SEALED_REQUEST_CHARS),
   passphrase: z.string().max(1024),
 });
 

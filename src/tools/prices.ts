@@ -60,17 +60,18 @@ export const pricesTools: ToolModule = {
           const location = await resolveLocation(context, args);
           const near = stationsNear(data, location.lat, location.lon, args.radiusMiles);
           const now = context.now();
-          const priced = near.flatMap(({ station, distance }) => {
+          const selling = near.flatMap(({ station, distance }) => {
             const price = data.pricesFor(station.id)[fuel];
             return price === undefined ? [] : [{ station, distance, price }];
           });
+          // Nobody can buy at a closed forecourt, so its price isn't part of the local median.
+          const priced = selling.filter(({ station }) => station.temporarilyClosed !== true);
           const median = summarise(priced.map((p) => p.price.ppl))?.medianPpl;
-          const amenity = args.amenity?.toLowerCase().replace(/\s+/g, '_');
+          const amenity = amenityKey(args.amenity ?? '');
           const candidates = priced.filter(
             ({ station }) =>
               (!args.openNow || isOpenAt(station, now) !== false) &&
-              station.temporarilyClosed !== true &&
-              (amenity === undefined || station.amenities.includes(amenity)),
+              (amenity === '' || station.amenities.some((a) => amenityKey(a) === amenity)),
           );
           candidates.sort(byPriceFreshnessDistance);
           const results = candidates
@@ -101,9 +102,11 @@ export const pricesTools: ToolModule = {
               ...(results.length === 0
                 ? {
                     note:
-                      priced.length === 0
-                        ? `No forecourt within ${args.radiusMiles} miles reports ${fuelLabel(fuel)}. Try a bigger radius.`
-                        : 'No forecourt matched the filters. Try without openNow or amenity.',
+                      priced.length === 0 && selling.length > 0
+                        ? `Every forecourt within ${args.radiusMiles} miles that sells ${fuelLabel(fuel)} is temporarily closed. Try a bigger radius.`
+                        : priced.length === 0
+                          ? `No forecourt within ${args.radiusMiles} miles reports ${fuelLabel(fuel)}. Try a bigger radius.`
+                          : 'No forecourt matched the filters. Try without openNow or amenity.',
                   }
                 : {}),
               ...envelope(context, data),
@@ -194,6 +197,7 @@ export const pricesTools: ToolModule = {
           }
           const national = new Map<string, number[]>();
           for (const station of data.stations) {
+            if (station.temporarilyClosed === true) continue;
             for (const [fuel, price] of Object.entries(data.pricesFor(station.id))) {
               if (!local.has(fuel)) continue;
               const list = national.get(fuel) ?? [];
@@ -240,6 +244,14 @@ export const pricesTools: ToolModule = {
     );
   },
 };
+
+/** "AdBlue pumps", "adblue-pumps" and "adblue_pumps" are one amenity; blank means none given. */
+function amenityKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '_')
+    .replace(/^_|_$/g, '');
+}
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;

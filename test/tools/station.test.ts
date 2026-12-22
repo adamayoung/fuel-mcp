@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeSnapshot, id } from '../fixtures.js';
+import { addressLine } from '../../src/tools/shared.js';
 import { connect } from './harness.js';
 
 describe('get_station', () => {
@@ -32,6 +33,36 @@ describe('get_station', () => {
     const { data } = await t.call('get_station', { stationId: id(5) });
     expect(data.permanentlyClosed).toBe(true);
     expect(data.openNow).toBe(false);
+  });
+});
+
+describe('addressLine', () => {
+  const line = (address: { line1?: string; line2?: string; city?: string; postcode?: string }) =>
+    addressLine({ id: id(1), address, amenities: [], fuelTypes: [] });
+
+  it('keeps the town when a street only mentions it', () => {
+    expect(line({ line1: '12 London Road', city: 'London', postcode: 'TT1 1AA' })).toBe(
+      '12 London Road, London, TT1 1AA',
+    );
+    expect(line({ line1: '1 Newtown Lane', city: 'Newtown' })).toBe('1 Newtown Lane, Newtown');
+  });
+
+  it('drops a town or postcode an earlier line already gives', () => {
+    for (const line1 of [
+      '1 High Street, Testtown, TT1 1AA',
+      '1 High Street, Testtown TT1 1AA',
+      '1 High Street TESTTOWN TT11AA',
+      '1 High Street, Testtown, Testshire, TT1 1AA',
+    ]) {
+      expect(line({ line1, city: 'TESTTOWN', postcode: 'TT1 1AA' }), line1).toBe(line1);
+    }
+    expect(line({ line1: '1 High Street, Testtown', city: 'TESTTOWN', postcode: 'TT1 1AA' })).toBe(
+      '1 High Street, Testtown, TT1 1AA',
+    );
+  });
+
+  it('is undefined when there is nothing to show', () => {
+    expect(line({})).toBeUndefined();
   });
 });
 

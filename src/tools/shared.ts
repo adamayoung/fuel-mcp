@@ -55,7 +55,8 @@ export const locationInput = {
     .max(60)
     .optional()
     .describe(
-      'A UK postcode ("TT1 1AA"), outcode ("TT1") or town name ("York"). Use this or lat/lon. ' +
+      'A UK postcode ("TT1 1AA"), outcode ("TT1") or town name ("York"), with its county ' +
+        'if the name is a common one ("Newport, Isle of Wight"). Use this or lat/lon. ' +
         'There is no default: for "near me", pass the user\'s home or current location.',
     ),
   lat: z.number().min(49).max(61).optional().describe('Latitude, with lon (e.g. from device GPS).'),
@@ -159,13 +160,34 @@ export function priceView(context: ToolContext, fuel: string, price: Price) {
 
 export function addressLine(station: Station): string | undefined {
   const a = station.address;
-  const parts = [a.line1, a.line2, a.city, a.postcode].filter(
-    (p): p is string => p !== undefined && p !== '',
+  const tidy = (text: string) => text.toUpperCase().replace(/\s+/g, ' ').trim();
+  const lines = [a.line1, a.line2, a.city].filter(
+    (p): p is string => p !== undefined && p.trim() !== '',
   );
-  // Fuel Finder often repeats the town and postcode inside line 1.
-  const unique = parts.filter(
-    (p, i) => !parts.slice(0, i).some((earlier) => earlier.toUpperCase().includes(p.toUpperCase())),
+  const postcode = tidy(a.postcode ?? '');
+  const compact = postcode.replace(/ /g, '');
+  // Fuel Finder often repeats the town and postcode inside line 1. Drop a part only when an
+  // earlier line has it as a whole piece or at its end: "12 London Road" doesn't name the town.
+  const withoutPostcode = (piece: string) => {
+    for (const form of [postcode, compact]) {
+      if (form !== '' && ` ${piece}`.endsWith(` ${form}`)) {
+        return piece.slice(0, -form.length).trim();
+      }
+    }
+    return piece;
+  };
+  const repeats = (earlier: string, part: string) => {
+    const pieces = earlier.split(',').map((piece) => withoutPostcode(tidy(piece)));
+    const whole = pieces.filter((piece) => piece !== '').join(', ');
+    return pieces.includes(part) || ` ${whole}`.endsWith(` ${part}`);
+  };
+  const unique = lines.filter(
+    (line, i) => !lines.slice(0, i).some((earlier) => repeats(earlier, tidy(line))),
   );
+  const hasPostcode = lines.some((line) =>
+    line.split(',').some((piece) => withoutPostcode(tidy(piece)) !== tidy(piece)),
+  );
+  if (postcode !== '' && !hasPostcode && a.postcode !== undefined) unique.push(a.postcode);
   return unique.length === 0 ? undefined : unique.join(', ');
 }
 

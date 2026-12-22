@@ -126,6 +126,63 @@ describe('get_cheapest_fuel', () => {
   });
 });
 
+describe('temporarily closed forecourts', () => {
+  const closed = (...ids: number[]) => {
+    const snapshot = makeSnapshot();
+    for (const n of ids) {
+      const station = snapshot.stations[id(n)];
+      if (station !== undefined) station.temporarilyClosed = true;
+    }
+    return snapshot;
+  };
+
+  it('are left out of the local median, the count and the saving', async () => {
+    const t = await connect({ snapshot: closed(1) });
+    const { data } = await t.call('get_cheapest_fuel', at);
+    expect(data.stationsCompared).toBe(2);
+    expect(data.localMedianPpl).toBe(126.9);
+    expect(data.results[0].vsLocalMedianPpl).toBe(-1);
+    expect(data.savingFor50LitresVsMedianGbp).toBe(0.5);
+  });
+
+  it('are left out of the UK median', async () => {
+    const t = await connect({ snapshot: closed(4) });
+    const { data } = await t.call('get_area_prices', { ...at, fuel: 'E10' });
+    expect(data.fuels[0].ukMedianPpl).toBe(127.9);
+  });
+
+  it('are named as the reason when nothing else sells the fuel', async () => {
+    const t = await connect({ snapshot: closed(1, 2, 3) });
+    const { data } = await t.call('get_cheapest_fuel', at);
+    expect(data.results).toEqual([]);
+    expect(data.note).toContain('temporarily closed');
+  });
+});
+
+describe('amenity', () => {
+  it('ignores case, hyphens and spaces on both sides', async () => {
+    const snapshot = makeSnapshot();
+    const station = snapshot.stations[id(2)];
+    if (station !== undefined) station.amenities = ['AdBlue-Pumps'];
+    const t = await connect({ snapshot });
+    for (const amenity of ['adblue-pumps', 'AdBlue pumps', 'adblue_pumps']) {
+      const { data } = await t.call('get_cheapest_fuel', { ...at, amenity });
+      expect(
+        data.results.map((r: { stationId: string }) => r.stationId),
+        amenity,
+      ).toEqual([id(2), id(1)]);
+    }
+  });
+
+  it('is no filter when blank', async () => {
+    const t = await connect();
+    for (const amenity of ['', '  ']) {
+      const { data } = await t.call('get_cheapest_fuel', { ...at, amenity });
+      expect(data.results).toHaveLength(3);
+    }
+  });
+});
+
 describe('list_nearby_stations', () => {
   it('lists stations nearest first with every price', async () => {
     const t = await connect();

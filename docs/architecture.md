@@ -91,8 +91,10 @@ POST /mcp ─> request log ─> ALLOWED_HOSTS ─> bearer auth (sealed OAuth tok
 - **Area history** (`get_price_history` without a station): rebuilt from the change rows of up
   to 40 nearest forecourts in the radius, and only from the first day on which every one of them
   has a known price, so a forecourt joining the figures can't look like a price move. Each day
-  has min, median, max and `stationsChanged`; the UK median is today's (`ukMedianPplNow`), never
-  a backfilled history.
+  has the closing min, median and max, the intraday low and high (the price carried over from the
+  day before included), and `stationsChanged`, which counts a forecourt that changed and changed
+  back. A change that reverses between two collector runs is never recorded. The UK median is
+  today's (`ukMedianPplNow`), never a backfilled history.
 
 ## Testing
 

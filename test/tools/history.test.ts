@@ -15,6 +15,17 @@ function crowdedSnapshot(count: number) {
   return snapshot;
 }
 
+/** One forecourt's E10 changes, from [effective instant, price] pairs in time order. */
+function changes(n: number, ...prices: [at: string, ppl: number][]) {
+  return prices.map(([at, ppl], i) => ({
+    stationId: id(n),
+    fuel: 'E10',
+    at,
+    ppl,
+    ...(i === 0 ? {} : { previousPpl: prices[i - 1]?.[1] }),
+  }));
+}
+
 describe('get_price_history', () => {
   it('lists one station’s changes in the window', async () => {
     const t = await connect();
@@ -78,13 +89,23 @@ describe('get_price_history', () => {
     // Only from 8 Dec, when both forecourts have a known price: the Big Supermarket joining on
     // 8 Dec must not look like a price change.
     expect(data.daily).toEqual([
-      { date: '2026-12-08', stations: 2, minPpl: 127.9, medianPpl: 128.9, maxPpl: 129.9 },
+      {
+        date: '2026-12-08',
+        stations: 2,
+        minPpl: 127.9,
+        medianPpl: 128.9,
+        maxPpl: 129.9,
+        intradayLowPpl: 127.9,
+        intradayHighPpl: 129.9,
+      },
       {
         date: '2026-12-09',
         stations: 2,
         minPpl: 127.9,
         medianPpl: 128.9,
         maxPpl: 129.9,
+        intradayLowPpl: 127.9,
+        intradayHighPpl: 129.9,
         stationsChanged: 0,
       },
     ]);
@@ -163,6 +184,13 @@ describe('get_price_history', () => {
       ['2026-12-08', 129.9],
       ['2026-12-09', 129.9],
     ]);
+    // The replaced typo is not an intraday high either.
+    expect(data.daily[2]).toMatchObject({
+      date: '2026-12-07',
+      intradayLowPpl: 129.9,
+      intradayHighPpl: 129.9,
+      stationsChanged: 0,
+    });
   });
 
   it('formats each change date once, not once per day of the window', async () => {
@@ -185,5 +213,213 @@ describe('get_price_history', () => {
     } finally {
       format.mockRestore();
     }
+  });
+
+  describe('changes within a day', () => {
+    /** Area history as [date, closing min, closing max, intraday low, intraday high, changed]. */
+    async function daily(now: string, days: number, ...rows: ReturnType<typeof changes>[]) {
+      const t = await connect({ snapshot: crowdedSnapshot(rows.length), now: Date.parse(now) });
+      await t.history.writeChanges(rows.flat());
+      const { data } = await t.call('get_price_history', { postcode: 'TT1 1AA', days });
+      return (data.daily as Record<string, unknown>[]).map((d) => [
+        d.date,
+        d.minPpl,
+        d.maxPpl,
+        d.intradayLowPpl,
+        d.intradayHighPpl,
+        d.stationsChanged,
+      ]);
+    }
+
+    it('shows a rise that reversed before midnight, and keeps the closing prices', async () => {
+      const t = await connect({
+        snapshot: crowdedSnapshot(4),
+        now: Date.parse('2026-12-22T02:00:00.000Z'),
+      });
+      await t.history.writeChanges([
+        ...changes(
+          1,
+          ['2026-12-20T23:58:19.000Z', 179.9],
+          ['2026-12-21T22:14:32.000Z', 182.9],
+          ['2026-12-21T23:21:08.000Z', 179.9],
+        ),
+        ...changes(2, ['2026-12-19T08:00:00.000Z', 179.9]),
+        ...changes(3, ['2026-12-19T08:00:00.000Z', 180.9]),
+        ...changes(4, ['2026-12-19T08:00:00.000Z', 181.9]),
+      ]);
+      const { data } = await t.call('get_price_history', { postcode: 'TT1 1AA', days: 2 });
+      expect(data.daily[1]).toEqual({
+        date: '2026-12-21',
+        stations: 4,
+        minPpl: 179.9,
+        medianPpl: 180.4,
+        maxPpl: 181.9,
+        intradayLowPpl: 179.9,
+        intradayHighPpl: 182.9,
+        stationsChanged: 1,
+      });
+      expect(data.note).toContain('minPpl, medianPpl and maxPpl are closing prices');
+      expect(data.note).toContain('intradayLowPpl and intradayHighPpl');
+    });
+
+    it('gives a day with no changes the carried-over prices and a count of 0', async () => {
+      expect(
+        await daily(
+          '2026-12-09T12:00:00.000Z',
+          1,
+          changes(1, ['2026-12-01T08:00:00.000Z', 140.9], ['2026-12-05T08:00:00.000Z', 130.9]),
+          changes(2, ['2026-12-01T08:00:00.000Z', 132.9]),
+        ),
+      ).toEqual([
+        ['2026-12-08', 130.9, 132.9, 130.9, 132.9, 0],
+        ['2026-12-09', 130.9, 132.9, 130.9, 132.9, 0],
+      ]);
+    });
+
+    it('carries a late rise over midnight into the next day', async () => {
+      expect(
+        await daily(
+          '2026-12-14T12:00:00.000Z',
+          3,
+          changes(
+            1,
+            ['2026-12-10T08:00:00.000Z', 183.9],
+            ['2026-12-12T22:20:35.000Z', 186.9],
+            ['2026-12-13T15:43:39.000Z', 183.9],
+          ),
+        ),
+      ).toEqual([
+        ['2026-12-11', 183.9, 183.9, 183.9, 183.9, 0],
+        ['2026-12-12', 186.9, 186.9, 183.9, 186.9, 1],
+        ['2026-12-13', 183.9, 183.9, 183.9, 186.9, 1],
+        ['2026-12-14', 183.9, 183.9, 183.9, 183.9, 0],
+      ]);
+    });
+
+    it('counts a forecourt once however often it changed in the day', async () => {
+      expect(
+        await daily(
+          '2026-12-09T12:00:00.000Z',
+          1,
+          changes(
+            1,
+            ['2026-12-01T08:00:00.000Z', 183.9],
+            ['2026-12-08T01:01:00.000Z', 179.9],
+            ['2026-12-08T06:13:00.000Z', 184.9],
+            ['2026-12-08T07:25:00.000Z', 180.9],
+            ['2026-12-08T22:15:00.000Z', 182.9],
+          ),
+          changes(2, ['2026-12-01T08:00:00.000Z', 181.9]),
+        ),
+      ).toEqual([
+        ['2026-12-08', 181.9, 182.9, 179.9, 184.9, 1],
+        ['2026-12-09', 181.9, 182.9, 181.9, 182.9, 0],
+      ]);
+    });
+
+    it('splits days at UK midnight in summer time', async () => {
+      // 22:30Z and 22:59Z are 23:30 and 23:59 BST on the 14th; 23:10Z is 00:10 on the 15th.
+      expect(
+        await daily(
+          '2026-07-16T12:00:00.000Z',
+          3,
+          changes(
+            1,
+            ['2026-07-10T08:00:00.000Z', 140.9],
+            ['2026-07-14T22:30:00.000Z', 144.9],
+            ['2026-07-14T22:59:00.000Z', 140.9],
+            ['2026-07-14T23:10:00.000Z', 138.9],
+          ),
+        ),
+      ).toEqual([
+        ['2026-07-13', 140.9, 140.9, 140.9, 140.9, 0],
+        ['2026-07-14', 140.9, 140.9, 140.9, 144.9, 1],
+        ['2026-07-15', 138.9, 138.9, 138.9, 140.9, 1],
+        ['2026-07-16', 138.9, 138.9, 138.9, 138.9, 0],
+      ]);
+    });
+
+    it('splits days at UK midnight when the clocks go forward', async () => {
+      // 29 March 2026 runs from 00:00Z to 23:00Z.
+      expect(
+        await daily(
+          '2026-03-30T12:00:00.000Z',
+          2,
+          changes(
+            1,
+            ['2026-03-20T08:00:00.000Z', 140.9],
+            ['2026-03-28T23:30:00.000Z', 141.9],
+            ['2026-03-29T00:30:00.000Z', 144.9],
+            ['2026-03-29T22:59:00.000Z', 142.9],
+            ['2026-03-29T23:30:00.000Z', 139.9],
+          ),
+        ),
+      ).toEqual([
+        ['2026-03-28', 141.9, 141.9, 140.9, 141.9, 1],
+        ['2026-03-29', 142.9, 142.9, 141.9, 144.9, 1],
+        ['2026-03-30', 139.9, 139.9, 139.9, 142.9, 1],
+      ]);
+    });
+
+    it('splits days at UK midnight when the clocks go back', async () => {
+      // 25 October 2026 runs from 23:00Z on the 24th to 00:00Z on the 26th.
+      expect(
+        await daily(
+          '2026-10-26T12:00:00.000Z',
+          2,
+          changes(
+            1,
+            ['2026-10-20T08:00:00.000Z', 140.9],
+            ['2026-10-24T22:30:00.000Z', 141.9],
+            ['2026-10-24T23:30:00.000Z', 144.9],
+            ['2026-10-25T23:30:00.000Z', 142.9],
+            ['2026-10-26T00:30:00.000Z', 139.9],
+          ),
+        ),
+      ).toEqual([
+        ['2026-10-24', 141.9, 141.9, 140.9, 141.9, 1],
+        ['2026-10-25', 142.9, 142.9, 141.9, 144.9, 1],
+        ['2026-10-26', 139.9, 139.9, 139.9, 142.9, 1],
+      ]);
+    });
+
+    it('covers today so far', async () => {
+      const rows = changes(
+        1,
+        ['2026-12-01T08:00:00.000Z', 179.9],
+        ['2026-12-09T09:00:00.000Z', 182.9],
+      );
+      expect((await daily('2026-12-09T09:30:00.000Z', 1, rows))[1]).toEqual([
+        '2026-12-09',
+        182.9,
+        182.9,
+        179.9,
+        182.9,
+        1,
+      ]);
+    });
+
+    it('starts when every forecourt has a known price, and counts changes from the day after', async () => {
+      expect(
+        await daily(
+          '2026-12-09T12:00:00.000Z',
+          5,
+          // The 199.9 is before the second forecourt was known, so no day may show it.
+          changes(
+            1,
+            ['2026-12-01T08:00:00.000Z', 130.9],
+            ['2026-12-05T08:00:00.000Z', 199.9],
+            ['2026-12-05T09:00:00.000Z', 130.9],
+            ['2026-12-08T08:00:00.000Z', 133.9],
+            ['2026-12-08T09:00:00.000Z', 130.9],
+          ),
+          changes(2, ['2026-12-07T09:00:00.000Z', 127.9]),
+        ),
+      ).toEqual([
+        ['2026-12-07', 127.9, 130.9, 127.9, 130.9, undefined],
+        ['2026-12-08', 127.9, 130.9, 127.9, 133.9, 1],
+        ['2026-12-09', 127.9, 130.9, 127.9, 130.9, 0],
+      ]);
+    });
   });
 });

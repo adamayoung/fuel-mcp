@@ -34,7 +34,8 @@ export const historyTools: ToolModule = {
         description:
           'How prices have moved. With stationId: every price change at that forecourt for one ' +
           'fuel. With a place: the daily lowest, median and highest price ' +
-          'across the forecourts within radiusMiles (only days on which all of them have a known price), ' +
+          `across the forecourts within radiusMiles (the nearest ${MAX_AREA_STATIONS} at most; ` +
+          'only days on which all of them have a known price), ' +
           'how many changed price each day, and today\'s UK median. Answers "has diesel gone up this ' +
           'week?" or "is the Tesco cheaper than last month?". History starts when this server ' +
           'started recording, so early on it is short.',
@@ -110,9 +111,10 @@ export const historyTools: ToolModule = {
           const location = await resolveLocation(context, args);
           // The nearest forecourts selling this fuel. Each one's change rows rebuild its closing
           // price per day; the first row recorded for a forecourt is its price since then.
-          const near = stationsNear(data, location.lat, location.lon, args.radiusMiles)
-            .filter(({ station }) => data.pricesFor(station.id)[fuel] !== undefined)
-            .slice(0, MAX_AREA_STATIONS);
+          const inRadius = stationsNear(data, location.lat, location.lon, args.radiusMiles).filter(
+            ({ station }) => data.pricesFor(station.id)[fuel] !== undefined,
+          );
+          const near = inRadius.slice(0, MAX_AREA_STATIONS);
           const sinceDay = londonParts(sinceMs).day;
           const today = londonParts(context.now()).day;
           const fetched = await Promise.all(
@@ -131,9 +133,10 @@ export const historyTools: ToolModule = {
             completeFrom === undefined
               ? []
               : dayRange(completeFrom > sinceDay ? completeFrom : sinceDay, today);
+          const closingByStation = perStation.map((rows) => closingPrices(rows, days));
           let before: (number | undefined)[] = [];
           const daily = days.flatMap((day, i) => {
-            const closing = perStation.map((rows) => closingPrice(rows, day));
+            const closing = closingByStation.map((prices) => prices[i]);
             const prices = closing.filter((ppl): ppl is number => ppl !== undefined);
             const changed = closing.filter((ppl, n) => ppl !== before[n]).length;
             before = closing;
@@ -162,12 +165,16 @@ export const historyTools: ToolModule = {
             completeFrom !== undefined && completeFrom > sinceDay
               ? `Starts ${completeFrom}: before that, not every forecourt here had a known price, and a forecourt joining the figures would look like a price change.`
               : undefined;
+          const capped =
+            inRadius.length > near.length
+              ? `Only the nearest ${near.length} of the ${inRadius.length} forecourts selling this fuel within ${args.radiusMiles} miles were used, so this is not the whole radius. Try a smaller radius to cover every forecourt.`
+              : undefined;
           const excluded = near.length - perStation.length;
           return jsonResult(
             {
               location: locationView(location),
               radiusMiles: args.radiusMiles,
-              stationsInRadius: near.length,
+              stationsInRadius: inRadius.length,
               fuel,
               fuelLabel: fuelLabel(fuel),
               days: args.days,
@@ -178,11 +185,14 @@ export const historyTools: ToolModule = {
                     note:
                       near.length === 0
                         ? `No forecourt within ${args.radiusMiles} miles reports ${fuelLabel(fuel)}. Try a bigger radius.`
-                        : 'No history recorded here yet. It builds up one day at a time.',
+                        : ['No history recorded here yet. It builds up one day at a time.', capped]
+                            .filter((x) => x !== undefined)
+                            .join(' '),
                   }
                 : {
                     note: [
                       "Each day is the same forecourts' closing prices; the last day is today's prices so far.",
+                      capped,
                       partial,
                       excluded > 0
                         ? `${excluded} forecourt(s) nearby have no recorded history yet and are left out.`
@@ -209,17 +219,35 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-/** The price a forecourt closed a UK day on: its last change on or before that day. */
-function closingPrice(rows: readonly PriceChangeRow[], day: string): number | undefined {
-  let ppl: number | undefined;
-  let latest = -Infinity;
-  for (const row of rows) {
-    const at = parseInstant(row.at);
-    if (at === undefined || at < latest || londonParts(at).day > day) continue;
-    latest = at;
-    ppl = row.ppl;
-  }
-  return ppl;
+/**
+ * The price a forecourt closed each UK day on, for ascending `days`: of the changes in effect by
+ * that day, the one reported last. A correction can take effect earlier than the price it
+ * replaces, so the order is the reported time, as in `mergePrices`, then the effective time.
+ *
+ * Each row's UK day is worked out once and the days walk the sorted rows: formatting a date per
+ * row per day held up every other request for seconds on a long area history.
+ */
+function closingPrices(
+  rows: readonly PriceChangeRow[],
+  days: readonly string[],
+): (number | undefined)[] {
+  const changes = rows
+    .flatMap((row) => {
+      const at = parseInstant(row.at);
+      if (at === undefined) return [];
+      const reported = parseInstant(row.updatedAt) ?? at;
+      return [{ at, reported, day: londonParts(at).day, ppl: row.ppl }];
+    })
+    .sort((a, b) => a.at - b.at);
+  let next = 0;
+  let held: (typeof changes)[number] | undefined;
+  return days.map((day) => {
+    for (let change = changes[next]; change !== undefined && change.day <= day;) {
+      if (held === undefined || change.reported >= held.reported) held = change;
+      change = changes[++next];
+    }
+    return held?.ppl;
+  });
 }
 
 /** The UK day of a forecourt's first readable change row. */

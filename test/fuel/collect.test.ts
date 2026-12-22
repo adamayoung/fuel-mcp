@@ -70,17 +70,72 @@ describe('collector', () => {
 
   it('pulls stations hourly and resyncs everything daily', async () => {
     const t = setup();
+    t.ff.state.stations = Array.from({ length: 20 }, (_, i) => rawStation(i + 1));
     await t.run();
     t.clock.now += 61 * MIN;
-    t.ff.state.changedStations = [rawStation(3)];
+    t.ff.state.changedStations = [rawStation(21)];
     await t.run();
-    expect(Object.keys(t.snapshots.snapshot?.stations ?? {})).toHaveLength(3);
+    expect(Object.keys(t.snapshots.snapshot?.stations ?? {})).toHaveLength(21);
     t.clock.now += 24 * 60 * MIN;
     t.ff.state.requests.length = 0;
     const status = await t.run();
     expect(status.mode).toBe('full');
-    // The full load doesn't have station 3, so it's gone.
-    expect(Object.keys(t.snapshots.snapshot?.stations ?? {})).toHaveLength(2);
+    // The full load doesn't have station 21, so it's gone.
+    expect(Object.keys(t.snapshots.snapshot?.stations ?? {})).toHaveLength(20);
+  });
+
+  it.each(['stations', 'prices'] as const)(
+    'refuses a full load that lost many %s, until it has said so for 6 hours',
+    async (what) => {
+      const t = setup();
+      const all = Array.from({ length: 20 }, (_, i) => i + 1);
+      t.ff.state.stations = all.map((n) => rawStation(n));
+      t.ff.state.prices = all.map((n) => rawPrices(n, { E10: 130.9 }));
+      await t.run();
+      t.ff.state[what] = t.ff.state[what].slice(0, 10);
+      t.clock.now += 24 * 60 * MIN;
+      expect(await t.run()).toMatchObject({ ok: false, error: 'upstream' });
+      expect(Object.keys(t.snapshots.snapshot?.[what] ?? {})).toHaveLength(20);
+      t.clock.now += 6 * 60 * MIN;
+      expect((await t.run()).ok).toBe(true);
+      expect(Object.keys(t.snapshots.snapshot?.[what] ?? {})).toHaveLength(10);
+    },
+  );
+
+  it('reads a descriptive field of the wrong type as missing, and "true"/"false" as flags', async () => {
+    const t = setup();
+    t.ff.state.stations = [
+      rawStation(1, { temporary_closure: 'true', amenities: { car_wash: true }, brand_name: 7 }),
+      rawStation(2, { temporary_closure: 'false', opening_times: 'always' }),
+    ];
+    expect(await t.run()).toMatchObject({ ok: true, stationRecords: 2 });
+    const stations = t.snapshots.snapshot?.stations;
+    expect(stations?.[nodeId(1)]).toMatchObject({ temporarilyClosed: true, amenities: [] });
+    expect(stations?.[nodeId(1)]?.brand).toBeUndefined();
+    expect(stations?.[nodeId(2)]).toMatchObject({ temporarilyClosed: false });
+  });
+
+  it('keeps the last good record and prices of a forecourt a full load cannot read', async () => {
+    const t = setup();
+    await t.run();
+    const before = t.snapshots.snapshot;
+    t.clock.now += 25 * 60 * MIN;
+    t.ff.state.stations = [rawStation(1), rawStation(2, { location: 'moved' })];
+    expect(await t.run()).toMatchObject({ ok: true, mode: 'full', stationRecords: 1 });
+    expect(t.snapshots.snapshot?.stations[nodeId(2)]).toEqual(before?.stations[nodeId(2)]);
+    expect(t.snapshots.snapshot?.prices[nodeId(2)]?.E10?.ppl).toBe(128.9);
+    // No readable id either: it could be any missing forecourt, so none are dropped.
+    t.clock.now += 25 * 60 * MIN;
+    t.ff.state.stations = [rawStation(1), { trading_name: 'NO ID' }];
+    expect((await t.run()).ok).toBe(true);
+    expect(t.snapshots.snapshot?.stations[nodeId(2)]).toBeDefined();
+  });
+
+  it('leaves closed forecourts out of the daily stats', async () => {
+    const t = setup();
+    t.ff.state.stations = [rawStation(1), rawStation(2, { temporary_closure: true })];
+    await t.run();
+    expect(t.history.stats.get('UK/E10|2026-12-08')).toMatchObject({ stations: 1, minPpl: 130.9 });
   });
 
   it('keeps the old snapshot when Fuel Finder fails, and reports why', async () => {

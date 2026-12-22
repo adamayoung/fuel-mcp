@@ -21,6 +21,8 @@ export function fakeFuelFinder(options: { pageSize?: number } = {}) {
     /** Answer the next N data calls with 401. */
     expireTokens: 0,
     tokensIssued: 0,
+    /** Answer this batch with 404 the next `times` times, though it has records. */
+    strayNotFound: undefined as { batch: number; times: number } | undefined,
   };
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -66,6 +68,10 @@ export function fakeFuelFinder(options: { pageSize?: number } = {}) {
       return json({}, 404);
     }
     const batch = Number(url.searchParams.get('batch-number'));
+    if (state.strayNotFound?.batch === batch && state.strayNotFound.times > 0) {
+      state.strayNotFound.times--;
+      return json({ success: false }, 404);
+    }
     const page = records.slice((batch - 1) * pageSize, batch * pageSize);
     return page.length === 0 ? json({ success: false }, 404) : json(page);
   };

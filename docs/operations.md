@@ -28,7 +28,7 @@ the `*.azurewebsites.net` host if it answers.
 | `config`       | Fuel Finder client id/secret missing, or the Key Vault reference didn't resolve. Re-run `setup.sh` with `FUEL_FINDER_CLIENT_ID` and `FUEL_FINDER_CLIENT_SECRET`; it refreshes the references and restarts. |
 | `auth`         | Fuel Finder refused the credentials. Check them on the developer portal, re-run `setup.sh`.                                                                                                                |
 | `rate_limited` | 429 from Fuel Finder. Should not happen with one serial client; check nothing else uses the creds.                                                                                                         |
-| `upstream`     | Unreachable, unreadable answer, or a full load with zero stations or prices. Likely a Fuel Finder outage or schema change: see below.                                                                      |
+| `upstream`     | Unreachable, unreadable answer, or a full load with zero (or over 10% fewer) stations or prices. Likely a Fuel Finder outage or schema change: see below.                                                  |
 | `storage`      | Blob or Table storage failed (often a role assignment, or the shared account changed in `mcp-platform`).                                                                                                   |
 | `internal`     | A bug. Read the collector's logs (Log Analytics, `FunctionAppLogs`).                                                                                                                                       |
 
@@ -83,7 +83,7 @@ The whole-codebase review's findings were fixed in #4, except one, skipped on pu
 
 Still unverified from that review: which time zone `effective-start-timestamp` uses and whether
 it filters on effective or submission time (the 65-minute overlap and the daily full resync cover
-both), and whether a transient 404 mid-crawl can shorten a full station load (no shrink guard).
+both).
 
 ## Rolling back
 

@@ -14,6 +14,7 @@ function setup(pageSize = 2) {
     fetch: ff.fetch,
     logger: createLogger({ level: 'debug', sink: (line) => lines.push(line) }),
     now: () => clock,
+    batchSize: pageSize,
     sleep: (ms) => {
       slept.push(ms);
       clock += ms;
@@ -35,6 +36,18 @@ describe('FuelFinderClient', () => {
     expect(t.ff.state.tokensIssued).toBe(1);
     expect(t.slept.every((ms) => ms <= 2_100)).toBe(true);
     expect(t.slept).toHaveLength(4);
+  });
+
+  it('asks again when a 404 follows a full page, so a stray one is not the end', async () => {
+    const t = setup();
+    t.ff.state.stations = [1, 2, 3, 4, 5].map((n) => rawStation(n));
+    t.ff.state.strayNotFound = { batch: 2, times: 1 };
+    expect(await t.client.fetchAll('stations')).toHaveLength(5);
+    // A total that fills its last page ends on two 404s in a row.
+    t.ff.state.stations = [1, 2].map((n) => rawStation(n));
+    t.ff.state.requests.length = 0;
+    expect(await t.client.fetchAll('stations')).toHaveLength(2);
+    expect(t.ff.state.requests.map((r) => r.query['batch-number'])).toEqual(['1', '2', '2']);
   });
 
   it('sends effective-start-timestamp as YYYY-MM-DD HH:MM:SS, and treats 404 on page 1 as nothing changed', async () => {

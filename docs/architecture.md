@@ -26,13 +26,17 @@ MCP client ──POST /mcp, OAuth──> web app ── polls the snapshot blob 
 
 1. Read the previous snapshot (with its ETag).
 2. Decide the mode. **Full** if there is no snapshot or the last full load is 24 h old: every
-   station and every price, batch by batch until a 404. Otherwise **incremental**: prices since
+   station and every price, batch by batch until a 404 (asked for twice if the batch before it
+   was full, so a stray 404 can't pass for the end). Otherwise **incremental**: prices since
    the last cursor minus a 65-minute overlap (Fuel Finder doesn't say which zone
    `effective-start-timestamp` is in), and stations hourly the same way.
 3. Parse each record on its own (`parseEach`, `src/fuel/upstream.ts`): a bad record is counted
    as rejected, never fatal. `mergePrices` (`src/fuel/merge.ts`) normalises pence, keeps the
-   newest report per fuel, and drops fuel codes that don't match `FUEL_CODE`.
-4. A full load with zero stations or zero prices throws: the last snapshot keeps being served.
+   newest report per fuel, and drops fuel codes that don't match `FUEL_CODE`. A descriptive
+   field of the wrong type is read as missing; a rejected forecourt keeps its last good record.
+4. A full load with zero stations or zero prices, or over 10% fewer than the last one, throws:
+   the last snapshot keeps being served. A shrunken load is believed once the full load is 6 hours
+   overdue (`SHRINK_GRACE_MS`), so a real drop can't stop the collector for good.
    On a full load, fuels a forecourt stopped reporting are dropped; only fuels whose record was
    unreadable keep their last good price.
 5. `diffPrices` against the previous snapshot gives the changes. Each becomes a
@@ -73,7 +77,7 @@ POST /mcp ─> request log ─> ALLOWED_HOSTS ─> bearer auth (sealed OAuth tok
 | Secrets                | `FuelFinderError` / `StorageError` messages; `src/util/logger.ts`; `no-console` lint           |
 | No home location       | `resolveLocation` in `src/tools/shared.ts` refuses a call with no place; `SERVER_INSTRUCTIONS` |
 | Fair Use display       | `envelope()`, `priceView()`, ranking in `src/tools/prices.ts`                                  |
-| Defensive parsing      | `src/fuel/upstream.ts`, `normalisePpl`, the zero-record guards in `collect.ts`                 |
+| Defensive parsing      | `src/fuel/upstream.ts`, `normalisePpl`, the zero and shrink guards in `collect.ts`             |
 | History idempotent     | row keys in `collect.ts` and `src/storage/azure.ts`; history before snapshot                   |
 | No live calls in tests | `test/fuel/fakeFuelFinder.ts`, `test/fixtures.ts`, `test/memoryStores.ts`                      |
 

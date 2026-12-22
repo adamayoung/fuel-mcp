@@ -4,7 +4,7 @@ import { diffPrices, mergePrices, toStation } from '../fuel/merge.js';
 import { summarise } from '../fuel/stats.js';
 import { londonParts, parseInstant, previousDay } from '../fuel/time.js';
 import type { Snapshot, StationPrices } from '../fuel/types.js';
-import { parseEach, RawStation, RawStationPrices } from '../fuel/upstream.js';
+import { nodeIdOf, parseEach, RawStation, RawStationPrices } from '../fuel/upstream.js';
 import {
   type CollectorStatus,
   type DailyStatsRow,
@@ -25,6 +25,10 @@ export const OVERLAP_MS = 65 * MINUTE;
 /** Incremental pulls never report removed stations, so resync everything daily. */
 export const FULL_EVERY_MS = 24 * HOUR;
 export const STATIONS_EVERY_MS = HOUR;
+/** A full load that lost more than this share of the last one is treated as cut short. */
+export const MAX_SHRINK = 0.1;
+/** A shrunken full load is refused for this long, then believed: by then it isn't a blip. */
+export const SHRINK_GRACE_MS = 6 * HOUR;
 
 export interface CollectorDeps {
   client: FuelFinderClient;
@@ -85,26 +89,49 @@ export async function collect(deps: CollectorDeps): Promise<CollectorStatus> {
         target[station.id] = station;
       }
       stationRecords += parsed.records.length;
-      return parsed.rejected;
+      if (parsed.rejected > 0) logger.warn('stations rejected', { count: parsed.rejected });
+      return parsed.rejectedItems.map(nodeIdOf);
     };
 
     if (full) {
       const stations: Snapshot['stations'] = {};
-      const rejectedStations = applyStations(stations, await client.fetchAll('stations'));
+      const refuseShrunk = (what: string, got: number, before: object | undefined) => {
+        const had = Object.keys(before ?? {}).length;
+        if (previous === undefined || got >= had * (1 - MAX_SHRINK)) return;
+        const overdue = started - Date.parse(previous.lastFullAt) - FULL_EVERY_MS;
+        logger.warn('full load shrank', { what, had, got });
+        if (overdue < SHRINK_GRACE_MS) {
+          throw new FuelFinderError('upstream', `Fuel Finder returned too few ${what}`);
+        }
+      };
+      const rawStations = await client.fetchAll('stations');
+      const rejectedIds = applyStations(stations, rawStations);
       if (stationRecords === 0) {
         // An empty country is a broken answer, not a fact; keep serving the last snapshot.
         throw new FuelFinderError('upstream', 'Fuel Finder returned no stations');
+      }
+      refuseShrunk('stations', rawStations.length, previous?.stations);
+      // A forecourt whose record couldn't be read keeps its last good one. If even the id was
+      // unreadable it could be any forecourt missing from this load, so keep them all.
+      const lostIds = rejectedIds.includes(undefined)
+        ? Object.keys(previous?.stations ?? {})
+        : rejectedIds.filter((id) => id !== undefined);
+      for (const id of lostIds) {
+        const last = previous?.stations[id];
+        if (last !== undefined) stations[id] ??= last;
       }
       // A full price load replaces every price, so a fuel a forecourt stops reporting goes. Only
       // a bad record keeps the last good price: for its fuel, or for the whole station when the
       // fuel couldn't be read. A station with no record at all keeps its prices only if some
       // station records were unreadable this time (it may have been one of them).
       const prices: Snapshot['prices'] = {};
-      applyPrices(prices, await client.fetchAll('prices'));
+      const rawPrices = await client.fetchAll('prices');
+      applyPrices(prices, rawPrices);
       if (priceRecords === 0) {
         // No prices at all is a broken answer too; carrying the old ones forward would hide it.
         throw new FuelFinderError('upstream', 'Fuel Finder returned no prices');
       }
+      refuseShrunk('prices', rawPrices.length, previous?.prices);
       for (const [id, fuels] of Object.entries(previous?.prices ?? {})) {
         if (stations[id] === undefined) continue;
         const kept = keep.get(id) ?? (unknownStationRecords > 0 ? 'all' : undefined);
@@ -114,7 +141,6 @@ export async function collect(deps: CollectorDeps): Promise<CollectorStatus> {
         );
         if (Object.keys(carried).length > 0) prices[id] = { ...carried, ...prices[id] };
       }
-      if (rejectedStations > 0) logger.warn('stations rejected', { count: rejectedStations });
       next = {
         version: 1,
         generatedAt: startIso,
@@ -244,7 +270,8 @@ export function dailyStats(snapshot: Snapshot, day: string): DailyStatsRow[] {
   };
   for (const [id, fuels] of Object.entries(snapshot.prices)) {
     const station = snapshot.stations[id];
-    if (station === undefined || station.permanentlyClosed === true) continue;
+    if (station === undefined) continue;
+    if (station.permanentlyClosed === true || station.temporarilyClosed === true) continue;
     const area = postcodeArea(station.address.postcode);
     for (const [fuel, price] of Object.entries(fuels)) {
       add('UK', fuel, price.ppl);

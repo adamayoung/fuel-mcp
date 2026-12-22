@@ -6,6 +6,8 @@ export const FUEL_FINDER_URL = 'https://www.fuel-finder.service.gov.uk/';
 /** Fuel Finder's live limit is 30 requests a minute and one in flight; 2.1 s apart stays under. */
 export const REQUEST_SPACING_MS = 2_100;
 const TIMEOUT_MS = 30_000;
+/** Records in a full batch; only the last one is shorter. */
+const BATCH_SIZE = 500;
 /** A batch holds up to 500 records and there are about 8,500 forecourts; this is a runaway stop. */
 const MAX_BATCHES = 100;
 /** Renew the token this long before Fuel Finder says it expires. */
@@ -50,6 +52,8 @@ export interface FuelFinderClientOptions {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   spacingMs?: number;
+  /** Records in a full batch, for tests. */
+  batchSize?: number;
 }
 
 /**
@@ -65,6 +69,7 @@ export class FuelFinderClient {
   readonly #now: () => number;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #spacingMs: number;
+  readonly #batchSize: number;
   #token: { value: string; expiresAt: number } | undefined;
   #lastRequestAt = Number.NEGATIVE_INFINITY;
   /** Requests sent, for the run summary. */
@@ -78,22 +83,28 @@ export class FuelFinderClient {
     this.#now = options.now ?? Date.now;
     this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.#spacingMs = options.spacingMs ?? REQUEST_SPACING_MS;
+    this.#batchSize = options.batchSize ?? BATCH_SIZE;
   }
 
   /**
    * Every record of `resource`, page by page, or only those changed since `since`. Stops at the
    * first empty page or 404 (Fuel Finder's "past the end", and "nothing changed" on page 1).
+   * After a full page the end is asked for twice: a stray 404 part-way through would otherwise
+   * pass for the end and silently lose the rest of the country.
    */
   async fetchAll(resource: Resource, since?: Date): Promise<unknown[]> {
     const records: unknown[] = [];
+    let lastPageFull = false;
     for (let batch = 1; batch <= MAX_BATCHES; batch++) {
       const url = new URL(PATHS[resource], FUEL_FINDER_URL);
       url.searchParams.set('batch-number', String(batch));
       if (since !== undefined)
         url.searchParams.set('effective-start-timestamp', formatSince(since));
-      const page = await this.#get(url);
+      let page = await this.#get(url);
+      if (lastPageFull && (page === undefined || page.length === 0)) page = await this.#get(url);
       if (page === undefined || page.length === 0) return records;
       records.push(...page);
+      lastPageFull = page.length >= this.#batchSize;
     }
     this.#logger.warn('fuel finder paging stopped at the batch limit', { resource });
     return records;

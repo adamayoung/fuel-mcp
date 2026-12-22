@@ -1,3 +1,4 @@
+import { addAbortSignal, type Readable } from 'node:stream';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { type TableEntity, TableClient, type TransactionAction } from '@azure/data-tables';
 import {
@@ -36,11 +37,22 @@ export function storageCredential(settings: StorageSettings): TokenCredential {
 
 const SNAPSHOT_BLOB = 'snapshot.json.gz';
 const STATUS_BLOB = 'collector-status.json';
+/**
+ * Longest a blob read may take, retries and body included. The SDK sets no limit of its own, and
+ * the server's polls wait for the one in flight, so a stalled read would freeze its prices.
+ */
+const READ_TIMEOUT_MS = 45_000;
 
 export class BlobSnapshotStore implements SnapshotStore {
   readonly #container: ContainerClient;
+  readonly #readTimeoutMs: number;
 
-  constructor(settings: StorageSettings, credential = storageCredential(settings)) {
+  constructor(
+    settings: StorageSettings,
+    credential = storageCredential(settings),
+    readTimeoutMs = READ_TIMEOUT_MS,
+  ) {
+    this.#readTimeoutMs = readTimeoutMs;
     const service = new BlobServiceClient(
       `https://${settings.accountName}.blob.core.windows.net`,
       credential,
@@ -50,11 +62,13 @@ export class BlobSnapshotStore implements SnapshotStore {
 
   async read(ifNoneMatch?: string): Promise<SnapshotRead | 'not-modified' | undefined> {
     const blob = this.#container.getBlockBlobClient(SNAPSHOT_BLOB);
+    const abortSignal = AbortSignal.timeout(this.#readTimeoutMs);
     try {
       const res = await blob.download(0, undefined, {
+        abortSignal,
         conditions: ifNoneMatch === undefined ? undefined : { ifNoneMatch },
       });
-      const body = await streamToBuffer(res.readableStreamBody);
+      const body = await streamToBuffer(res.readableStreamBody, abortSignal);
       const snapshot = JSON.parse(gunzipSync(body).toString('utf8')) as Snapshot;
       if (snapshot.version !== 1) throw new StorageError('Snapshot has an unknown version');
       return { snapshot, etag: res.etag ?? '' };
@@ -80,10 +94,11 @@ export class BlobSnapshotStore implements SnapshotStore {
 
   async readStatus(): Promise<CollectorStatus | undefined> {
     const blob = this.#container.getBlockBlobClient(STATUS_BLOB);
+    const abortSignal = AbortSignal.timeout(this.#readTimeoutMs);
     try {
-      const res = await blob.download();
+      const res = await blob.download(0, undefined, { abortSignal });
       return JSON.parse(
-        (await streamToBuffer(res.readableStreamBody)).toString('utf8'),
+        (await streamToBuffer(res.readableStreamBody, abortSignal)).toString('utf8'),
       ) as CollectorStatus;
     } catch (error) {
       if (error instanceof RestError && error.statusCode === 404) return undefined;
@@ -103,8 +118,13 @@ export class BlobSnapshotStore implements SnapshotStore {
   }
 }
 
-async function streamToBuffer(stream: NodeJS.ReadableStream | undefined): Promise<Buffer> {
+async function streamToBuffer(
+  stream: NodeJS.ReadableStream | undefined,
+  signal: AbortSignal,
+): Promise<Buffer> {
   if (stream === undefined) return Buffer.alloc(0);
+  // In Node the SDK's body is a Readable. Destroying it ends the loop below with an error.
+  addAbortSignal(signal, stream as Readable);
   const chunks: Buffer[] = [];
   for await (const chunk of stream) {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);

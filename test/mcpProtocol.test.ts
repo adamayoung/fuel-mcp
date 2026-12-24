@@ -68,6 +68,7 @@ async function serve(env: NodeJS.ProcessEnv = {}) {
     method: string,
     params: Record<string, unknown> = {},
     headers: Record<string, string> = {},
+    version = MODERN,
   ) =>
     fetch(url, {
       method: 'POST',
@@ -75,7 +76,7 @@ async function serve(env: NodeJS.ProcessEnv = {}) {
         Authorization: `Bearer ${token}`,
         Accept: 'application/json, text/event-stream',
         'Content-Type': 'application/json',
-        'MCP-Protocol-Version': MODERN,
+        'MCP-Protocol-Version': version,
         'Mcp-Method': method,
         ...headers,
       },
@@ -86,7 +87,7 @@ async function serve(env: NodeJS.ProcessEnv = {}) {
         params: {
           ...params,
           _meta: {
-            'io.modelcontextprotocol/protocolVersion': MODERN,
+            'io.modelcontextprotocol/protocolVersion': version,
             'io.modelcontextprotocol/clientCapabilities': {},
           },
         },
@@ -161,10 +162,16 @@ describe('the 2026-07-28 protocol', () => {
     expect(res.headers.get('www-authenticate')).toContain('invalid_token');
   });
 
-  it('refuses headers that disagree with the body, and logs it', async () => {
+  it('logs why it refused a request, but nothing from its body', async () => {
     const s = await serve();
-    const res = await s.post('tools/list', {}, { 'Mcp-Method': 'tools/call' });
-    expect(res.status).toBe(400);
-    expect(s.lines.join('\n')).toContain('mcp request refused');
+    const name = 'x'.repeat(5000);
+    const mismatch = await s.post('tools/list', {}, { 'Mcp-Method': 'tools/call' });
+    const unnamed = await s.post('tools/call', { name, arguments: {} });
+    const version = await s.post('tools/list', {}, {}, name);
+    for (const res of [mismatch, unnamed, version]) expect(res.status).toBe(400);
+    const refused = s.lines.filter((line) => line.includes('mcp request failed'));
+    expect(refused).toHaveLength(3);
+    for (const line of refused) expect(line).toMatch(/"reason":"[\w-]+"/);
+    expect(s.lines.join('\n')).not.toContain('xxx');
   });
 });

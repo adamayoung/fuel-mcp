@@ -166,7 +166,8 @@ export function createApp(config: Config, deps: AppDependencies): Express {
           const handler = createMcpHandler(createServer, {
             legacy: 'reject',
             logger: sdkLogger(requestLogger),
-            onerror: (error) => requestLogger.warn('mcp request refused', { error }),
+            onerror: (error) =>
+              requestLogger.warn('mcp request failed', { reason: failureReason(error) }),
           });
           await toNodeHandler(handler)(req, res, req.body);
           return;
@@ -222,6 +223,14 @@ async function isModernRequest(req: Request): Promise<boolean> {
   // No parsed body (not JSON, or empty): leave the refusal to the 2025-era transport.
   if (req.body === undefined) return false;
   return !(await isLegacyRequest(await toWebRequest(req, req.body), req.body));
+}
+
+/**
+ * What went wrong in the SDK's handler, without its message: that quotes the request body, at any
+ * length. Its refusals start with a fixed label in brackets; anything else is just the error type.
+ */
+function failureReason(error: Error): string {
+  return /^Rejected inbound request \(([\w-]{1,80})\)/.exec(error.message)?.[1] ?? error.name;
 }
 
 function httpStatusOf(error: unknown): number | undefined {

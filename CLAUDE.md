@@ -83,7 +83,9 @@ test/            mirrors src; test/tools/harness.ts connects an MCP client in me
 - `server.registerTool('verb_noun', { title, description, inputSchema, annotations: READ_ONLY })`.
   The description says what it answers with example questions and which sibling tool to use
   instead. Reuse `locationInput`, `fuelInput`, `radiusInput` from `src/tools/shared.ts`;
-  wrap the fields in `z.object({...})`, `.describe()` and bound every one.
+  wrap the fields in `z.object({...})`, `.describe()` and bound every one. `createMcpServer`
+  makes every input strict, so an argument a tool doesn't have is an error naming it, never
+  dropped.
 - Body is `runTool(context, name, async () => ...)` returning `jsonResult(data, details)`. Throw
   `ToolInputError('invalid' | 'not_found', ...)` for bad input; `runTool` maps every other
   error to our own words. Audit `details` are counts, never places or station ids.

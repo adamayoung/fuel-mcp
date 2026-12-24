@@ -144,7 +144,13 @@ function rateLimited(deps: LoginDeps, key: string, res: Response): boolean {
   if (retryAfterMs <= 0) return false;
   auditAuth(deps.logger, 'login_rate_limited', { ip: key });
   res.setHeader('Retry-After', String(Math.ceil(retryAfterMs / 1000)));
-  sendMessagePage(res, 429, 'Too many attempts', 'Wait a few minutes, then try again.');
+  const minutes = Math.ceil(retryAfterMs / 60_000);
+  sendMessagePage(
+    res,
+    429,
+    'Too many attempts',
+    `Wait ${minutes === 1 ? 'a minute' : `${minutes} minutes`}, then try again.`,
+  );
   return true;
 }
 

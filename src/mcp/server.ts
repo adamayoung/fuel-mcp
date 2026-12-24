@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
 import { annotationOf, auditToolCall } from '../audit/audit.js';
 import { callRefusalMessage, type ToolCallLimiter } from '../auth/callLimiter.js';
 import { errorResult } from '../tools/result.js';
@@ -53,6 +54,10 @@ export function createMcpServer(
  * Wrap `registerTool` so every tool, however it's registered, is counted against the caller's
  * limits before its handler runs and writes one audit line when it finishes. Arguments are
  * validated before this runs, so malformed calls are neither counted nor audited.
+ *
+ * Inputs are made strict here too: an argument the tool doesn't have is an error that names it.
+ * Otherwise a near miss (`fuel_type: 'diesel'`, `radius: 10`) is dropped without a word and the
+ * assistant gets petrol prices, or the default radius, with nothing to say so.
  */
 function wrapToolCalls(server: McpServer, context: ToolContext, limiter?: ToolCallLimiter): void {
   type Handler = (...params: unknown[]) => unknown;
@@ -80,9 +85,31 @@ function wrapToolCalls(server: McpServer, context: ToolContext, limiter?: ToolCa
       audit(name, started, result);
       return result;
     };
-    return register(name, config as never, guarded as never);
+    return register(name, strictInput(config) as never, guarded as never);
   };
   server.registerTool = wrapped as typeof server.registerTool;
+
+  const strictInput = (config: unknown): unknown => {
+    if (typeof config !== 'object' || config === null || !('inputSchema' in config)) return config;
+    const { inputSchema } = config;
+    if (!(inputSchema instanceof z.ZodObject)) return config;
+    const names = Object.keys(inputSchema.shape);
+    // A tool with no inputs has nothing to misname, and some clients send those a dummy argument.
+    if (names.length === 0) return config;
+    // Rebuilt from the fields to give the error our words; a schema with checks of its own keeps
+    // them and gets zod's.
+    if ((inputSchema.def.checks ?? []).length > 0) {
+      return { ...config, inputSchema: inputSchema.strict() };
+    }
+    const strict = z.strictObject(inputSchema.shape, {
+      error: (issue) =>
+        issue.code === 'unrecognized_keys'
+          ? `Unknown argument ${issue.keys.map((key) => `"${key.slice(0, 40)}"`).join(', ')}. ` +
+            `This tool takes: ${names.join(', ')}.`
+          : undefined,
+    });
+    return { ...config, inputSchema: strict };
+  };
 
   const audit = (tool: string, started: number, result: unknown, forced?: 'internal') => {
     const { errorClass, details } = annotationOf(result);

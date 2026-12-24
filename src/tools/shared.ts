@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { FUEL_CODE, FUEL_TYPES, fuelLabel, KNOWN_FUELS, resolveFuel } from '../fuel/fuelTypes.js';
+import {
+  FUEL_CODE,
+  FUEL_TYPES,
+  fuelLabel,
+  KNOWN_FUELS,
+  notReported,
+  resolveFuel,
+} from '../fuel/fuelTypes.js';
 import { distanceMiles, inUk } from '../fuel/geo.js';
 import { formatHours, isOpenAt } from '../fuel/hours.js';
 import { STALE_AFTER_MS, type FuelData } from '../fuel/store.js';
@@ -106,7 +113,7 @@ export async function resolveLocation(
 
 /** What the answer says about the location. */
 export function locationView(location: ResolvedLocation) {
-  return { label: location.label };
+  return { label: location.label, ...(location.note === undefined ? {} : { note: location.note }) };
 }
 
 /** The fuel code for an input, or the default; unknown names list the choices. */
@@ -114,6 +121,19 @@ export function fuelFor(context: ToolContext, input: string | undefined): string
   if (input === undefined) return context.defaults.fuel;
   const code = resolveFuel(input);
   if (code !== undefined) return code;
+  const missing = notReported(input);
+  if (missing !== undefined) {
+    throw new ToolInputError(
+      'invalid',
+      `Fuel Finder has no prices for ${missing}: forecourts report only ${fuelChoices}.`,
+    );
+  }
+  if (['premium', 'premium fuel', 'super fuel'].includes(input.trim().toLowerCase())) {
+    throw new ToolInputError(
+      'invalid',
+      `"${input.trim()}" could be petrol or diesel. Use E5 (super unleaded) or B7_PREMIUM (premium diesel).`,
+    );
+  }
   // Codes Fuel Finder may add later pass through if they look like codes.
   if (FUEL_CODE.test(input.trim())) return input.trim();
   throw new ToolInputError(

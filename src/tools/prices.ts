@@ -49,7 +49,10 @@ export const pricesTools: ToolModule = {
             .trim()
             .max(40)
             .optional()
-            .describe('Only forecourts with this amenity, e.g. adblue_pumps, car_wash.'),
+            .describe(
+              'Only forecourts with this amenity, e.g. "adblue" (pumps or packaged), ' +
+                '"adblue_pumps", "car wash". If none nearby has it, the answer lists what they have.',
+            ),
         }),
         annotations: READ_ONLY,
       },
@@ -68,10 +71,14 @@ export const pricesTools: ToolModule = {
           const priced = selling.filter(({ station }) => station.temporarilyClosed !== true);
           const median = summarise(priced.map((p) => p.price.ppl))?.medianPpl;
           const amenity = amenityKey(args.amenity ?? '');
-          const candidates = priced.filter(
-            ({ station }) =>
-              (!args.openNow || isOpenAt(station, now) !== false) &&
-              (amenity === '' || station.amenities.some((a) => amenityKey(a) === amenity)),
+          const withAmenity =
+            amenity === ''
+              ? priced
+              : priced.filter(({ station }) =>
+                  station.amenities.some((a) => hasAmenity(a, amenity)),
+                );
+          const candidates = withAmenity.filter(
+            ({ station }) => !args.openNow || isOpenAt(station, now) !== false,
           );
           candidates.sort(byPriceFreshnessDistance);
           const results = candidates
@@ -106,7 +113,10 @@ export const pricesTools: ToolModule = {
                         ? `Every forecourt within ${args.radiusMiles} miles that sells ${fuelLabel(fuel)} is temporarily closed. Try a bigger radius.`
                         : priced.length === 0
                           ? `No forecourt within ${args.radiusMiles} miles reports ${fuelLabel(fuel)}. Try a bigger radius.`
-                          : 'No forecourt matched the filters. Try without openNow or amenity.',
+                          : withAmenity.length === 0
+                            ? `No forecourt within ${args.radiusMiles} miles lists that amenity. ` +
+                              `Amenities listed nearby: ${amenitiesOf(priced)}.`
+                            : 'Every forecourt that matched is closed right now. Try without openNow.',
                   }
                 : {}),
               ...envelope(context, data),
@@ -153,6 +163,9 @@ export const pricesTools: ToolModule = {
               radiusMiles: args.radiusMiles,
               stationsInRadius: near.length,
               stations,
+              ...(near.length === 0
+                ? { note: `No forecourt within ${args.radiusMiles} miles. Try a bigger radius.` }
+                : {}),
               ...envelope(context, data),
             },
             { results: stations.length, inRadius: near.length },
@@ -251,6 +264,18 @@ function amenityKey(text: string): string {
     .toLowerCase()
     .replace(/[\s_-]+/g, '_')
     .replace(/^_|_$/g, '');
+}
+
+/** "adblue" finds "adblue_pumps" and "adblue_packaged": every word asked for is in the amenity. */
+function hasAmenity(listed: string, wanted: string): boolean {
+  const words = amenityKey(listed).split('_');
+  return wanted.split('_').every((word) => words.includes(word));
+}
+
+function amenitiesOf(stations: readonly { station: { amenities: string[] } }[]): string {
+  const names = new Set(stations.flatMap(({ station }) => station.amenities.map(amenityKey)));
+  names.delete('');
+  return names.size === 0 ? 'none' : [...names].sort().slice(0, 30).join(', ');
 }
 
 function round2(value: number): number {

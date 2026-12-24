@@ -174,6 +174,27 @@ describe('amenity', () => {
     }
   });
 
+  it('matches on words, so "adblue" finds pumps and packaged', async () => {
+    const snapshot = makeSnapshot();
+    const station = snapshot.stations[id(2)];
+    if (station !== undefined) station.amenities = ['adblue_packaged'];
+    const t = await connect({ snapshot });
+    const ids = async (amenity: string): Promise<string[]> => {
+      const { data } = await t.call('get_cheapest_fuel', { ...at, amenity });
+      return (data.results as { stationId: string }[]).map((r) => r.stationId);
+    };
+    expect(await ids('AdBlue')).toEqual([id(2), id(1)]);
+    expect(await ids('adblue pumps')).toEqual([id(1)]);
+    expect(await ids('blue')).toEqual([]);
+  });
+
+  it('lists the amenities nearby when none matches', async () => {
+    const t = await connect();
+    const { data } = await t.call('get_cheapest_fuel', { ...at, amenity: 'sushi bar' });
+    expect(data.results).toEqual([]);
+    expect(data.note).toContain('adblue_pumps');
+  });
+
   it('is no filter when blank', async () => {
     const t = await connect();
     for (const amenity of ['', '  ']) {
@@ -183,7 +204,27 @@ describe('amenity', () => {
   });
 });
 
+describe('fuels Fuel Finder does not report', () => {
+  it('are named as not reported instead of searched for', async () => {
+    const t = await connect();
+    for (const fuel of ['LPG', 'lpg', 'electric', 'AdBlue']) {
+      const { isError, text } = await t.call('get_cheapest_fuel', { ...at, fuel });
+      expect(isError, fuel).toBe(true);
+      expect(text, fuel).toContain('Fuel Finder has no prices for');
+    }
+    const premium = await t.call('get_cheapest_fuel', { ...at, fuel: 'premium' });
+    expect(premium.text).toContain('could be petrol or diesel');
+  });
+});
+
 describe('list_nearby_stations', () => {
+  it('says so when nothing is in the radius', async () => {
+    const t = await connect();
+    const { data } = await t.call('list_nearby_stations', { lat: 58, lon: -4, radiusMiles: 1 });
+    expect(data.stations).toEqual([]);
+    expect(data.note).toContain('Try a bigger radius');
+  });
+
   it('lists stations nearest first with every price', async () => {
     const t = await connect();
     const { data } = await t.call('list_nearby_stations', at);

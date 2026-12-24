@@ -63,6 +63,12 @@ POST /mcp ─> request log ─> ALLOWED_HOSTS ─> bearer auth (sealed OAuth tok
 ```
 
 - Stateless: a new `McpServer` and transport per request (`src/http/app.ts`).
+- Two protocol generations on one endpoint. Requests in the 2026-07-28 protocol go to the SDK's
+  `createMcpHandler`; everything else goes to the older transport, which answers 2025-era clients
+  in plain JSON. The tools, limits and audit lines are the same.
+- The OAuth router comes from `@modelcontextprotocol/server-legacy`, a frozen copy of the v1 SDK's:
+  v2 has no other. Its error classes only work with its router, so don't swap them for the
+  `OAuthError` in `@modelcontextprotocol/server`.
 - `FuelStore` (`src/fuel/store.ts`) holds the parsed snapshot in memory and re-reads the blob
   only when its ETag changes. Before the first load, tools answer "still loading"; when storage
   is down, the last good snapshot keeps serving.

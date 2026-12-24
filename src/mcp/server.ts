@@ -33,7 +33,13 @@ export function createMcpServer(
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: SERVER_INSTRUCTIONS, logger: sdkLogger(context.logger) },
+    {
+      instructions: SERVER_INSTRUCTIONS,
+      // The tools never change while the server runs. Saying so also stops a client holding a
+      // subscription stream open for news that will never come.
+      capabilities: { tools: { listChanged: false } },
+      logger: sdkLogger(context.logger),
+    },
   );
   wrapToolCalls(server, context, options.limiter);
   for (const module of modules) {

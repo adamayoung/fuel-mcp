@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import { hostHeaderValidation } from '@modelcontextprotocol/express';
+import {
+  NodeStreamableHTTPServerTransport,
+  toNodeHandler,
+  toWebRequest,
+} from '@modelcontextprotocol/node';
+import { createMcpHandler, isLegacyRequest } from '@modelcontextprotocol/server';
 import express, {
   type ErrorRequestHandler,
   type Express,
@@ -21,7 +26,7 @@ import { BlobSnapshotStore, TableHistoryStore } from '../storage/azure.js';
 import { FileSnapshotStore } from '../storage/file.js';
 import type { HistoryStore } from '../storage/types.js';
 import { defaultToolModules, type ToolModule } from '../tools/index.js';
-import type { Logger } from '../util/logger.js';
+import { type Logger, sdkLogger } from '../util/logger.js';
 import { SERVER_VERSION } from '../version.js';
 
 export interface AppDependencies {
@@ -154,17 +159,27 @@ export function createApp(config: Config, deps: AppDependencies): Express {
       };
 
       // Stateless: a fresh server + transport per request, so tokens never outlive it.
-      const server = createMcpServer(context, toolModules, { limiter: callLimiter });
-      const transport = new NodeStreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      });
-      res.on('close', () => {
-        void transport.close();
-        void server.close();
-      });
+      const createServer = () => createMcpServer(context, toolModules, { limiter: callLimiter });
 
       try {
+        if (await isModernRequest(req)) {
+          const handler = createMcpHandler(createServer, {
+            legacy: 'reject',
+            logger: sdkLogger(requestLogger),
+            onerror: (error) => requestLogger.warn('mcp request refused', { error }),
+          });
+          await toNodeHandler(handler)(req, res, req.body);
+          return;
+        }
+        const server = createServer();
+        const transport = new NodeStreamableHTTPServerTransport({
+          sessionIdGenerator: undefined,
+          enableJsonResponse: true,
+        });
+        res.on('close', () => {
+          void transport.close();
+          void server.close();
+        });
         await server.connect(transport);
         await transport.handleRequest(req, res, req.body);
       } catch (error) {
@@ -196,6 +211,17 @@ export function createApp(config: Config, deps: AppDependencies): Express {
   app.use(onError);
 
   return app;
+}
+
+/**
+ * True for a request in the 2026-07-28 protocol, which names its version in every request.
+ * Everything else is a 2025-era client. createMcpHandler could serve those too, but only as event
+ * streams, and they have always had plain JSON from us.
+ */
+async function isModernRequest(req: Request): Promise<boolean> {
+  // No parsed body (not JSON, or empty): leave the refusal to the 2025-era transport.
+  if (req.body === undefined) return false;
+  return !(await isLegacyRequest(await toWebRequest(req, req.body), req.body));
 }
 
 function httpStatusOf(error: unknown): number | undefined {

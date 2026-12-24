@@ -50,6 +50,11 @@ const EnvSchema = z.object({
 /** Where Claude's hosted apps (claude.ai, Desktop, mobile, Cowork) send the OAuth response. */
 export const CLAUDE_REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
 /**
+ * Anthropic's connector docs say the callback may move here and ask servers to allow both. A
+ * client registering both would otherwise be refused outright.
+ */
+export const CLAUDE_COM_REDIRECT_URI = 'https://claude.com/api/mcp/auth_callback';
+/**
  * ChatGPT's stable callback (OpenAI's auth docs), used because we send RFC 9207 `iss`. Built in
  * because this server is read-only and holds no personal data: a code sent here only ever
  * reaches ChatGPT, and sign-in still needs the passphrase.
@@ -165,6 +170,11 @@ function oauthConfig(e: z.infer<typeof EnvSchema>): OAuthConfig {
     tokenKey,
     accessTokenTtlSeconds: e.OAUTH_ACCESS_TOKEN_TTL_SECONDS,
     refreshTokenTtlSeconds: e.OAUTH_REFRESH_TOKEN_TTL_SECONDS,
-    redirectUris: [CLAUDE_REDIRECT_URI, CHATGPT_REDIRECT_URI, ...e.OAUTH_REDIRECT_URIS],
+    redirectUris: [
+      CLAUDE_REDIRECT_URI,
+      CLAUDE_COM_REDIRECT_URI,
+      CHATGPT_REDIRECT_URI,
+      ...e.OAUTH_REDIRECT_URIS,
+    ],
   };
 }

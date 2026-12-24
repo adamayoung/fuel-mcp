@@ -124,6 +124,30 @@ describe.each([
     ]);
   });
 
+  it('refuses an argument the tool does not have, by name, instead of dropping it', async () => {
+    const s = await serve();
+    const client = await s.connect(mode);
+    const { tools } = await client.listTools();
+    const cheapest = tools.find((tool) => tool.name === 'get_cheapest_fuel');
+    expect(cheapest?.inputSchema.additionalProperties).toBe(false);
+
+    // Dropped, this would answer with petrol prices and no sign that "diesel" was ignored.
+    const refused = await client.callTool({
+      name: 'get_cheapest_fuel',
+      arguments: { postcode: 'TT1 1AA', fuel_type: 'diesel' },
+    });
+    expect(refused.isError).toBe(true);
+    const text = JSON.stringify(refused.content);
+    expect(text).toContain('Unknown argument \\"fuel_type\\"');
+    expect(text).toContain('This tool takes: postcode, lat, lon, fuel, radiusMiles');
+    // Refused before the handler: not counted, not audited.
+    expect(audits(s.lines)).toHaveLength(0);
+
+    // A tool with no inputs still takes the dummy argument some clients send.
+    const status = await client.callTool({ name: 'get_data_status', arguments: { dummy: '' } });
+    expect(status.isError).toBeUndefined();
+  });
+
   it('counts calls against the limit', async () => {
     const s = await serve({ READ_CALLS_PER_MINUTE: '1' });
     const client = await s.connect(mode);

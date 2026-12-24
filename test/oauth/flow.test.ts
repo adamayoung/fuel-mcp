@@ -214,6 +214,8 @@ describe('OAuth sign-in with the passphrase', () => {
     const res = await login(s, started.request, PASSPHRASE);
     expect(res.status).toBe(429);
     expect(res.headers['retry-after']).toBeDefined();
+    // The wait it names is the real one, not "a few minutes".
+    expect(res.text).toContain('Wait 15 minutes, then try again.');
   });
 
   it('refuses a forged or expired sign-in form', async () => {
@@ -292,6 +294,14 @@ describe('OAuth sign-in with the passphrase', () => {
 });
 
 describe('Other OAuth clients (ChatGPT, Muse)', () => {
+  it("registers Claude's claude.com callback, alone or with the claude.ai one", async () => {
+    const s = setup();
+    const CLAUDE_COM = 'https://claude.com/api/mcp/auth_callback';
+    expect((await register(s.app, [CLAUDE_COM])).status).toBe(201);
+    expect((await register(s.app, [CLAUDE, CLAUDE_COM])).status).toBe(201);
+    expect((await register(s.app, ['https://claude.com/api/mcp/auth_callback2'])).status).toBe(400);
+  });
+
   it('advertises RFC 9207 iss, so ChatGPT uses its stable callback', async () => {
     const s = setup();
     const res = await request(s.app).get('/.well-known/oauth-authorization-server');

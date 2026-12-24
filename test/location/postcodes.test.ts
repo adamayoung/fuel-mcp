@@ -111,6 +111,73 @@ describe('place names', () => {
   });
 });
 
+describe('places that are a guess', () => {
+  it('say so when other places of the same size share the name', async () => {
+    const springfields = [
+      place('Springfield', 'Suburban Area', { county_unitary: 'Wigan' }),
+      place('Springfield', 'Suburban Area', { county_unitary: 'Essex' }),
+      place('Springfield', 'Hamlet', { county_unitary: 'Fife' }),
+    ];
+    const found = await withPlaces(springfields).postcodes.lookup('Springfield');
+    expect(found.label).toBe('Springfield, Wigan');
+    expect(found.note).toContain('Springfield, Essex');
+    expect(found.note).not.toContain('Fife');
+    expect((await withPlaces(YORKS).postcodes.lookup('York')).note).toBeUndefined();
+    const chosen = await withPlaces(springfields).postcodes.lookup('Springfield, Essex');
+    expect(chosen).toMatchObject({ label: 'Springfield, Essex' });
+    expect(chosen.note).toBeUndefined();
+  });
+
+  it('say so when no place has exactly that name', async () => {
+    const village = place('Braunston-in-Testshire', 'Village', { county_unitary: 'Testshire' });
+    const found = await withPlaces([village]).postcodes.lookup('Testshire');
+    expect(found.label).toBe('Braunston-in-Testshire, Testshire');
+    expect(found.note).toContain('closest match');
+  });
+});
+
+describe('a postcode written with other words', () => {
+  const answers = () =>
+    lookupWith(() =>
+      Response.json({
+        result: { postcode: 'TT1 1AA', outcode: 'TT1', latitude: 54, longitude: -1 },
+      }),
+    );
+
+  it('is looked up as the postcode', async () => {
+    for (const text of [
+      'Testtown TT1 1AA',
+      'TT1 1AA, Testtown',
+      'testtown, tt11aa',
+      'near TT1 1AA',
+    ]) {
+      const { postcodes, calls } = answers();
+      await postcodes.lookup(text);
+      expect(decodeURIComponent(calls[0]?.pathname ?? ''), text).toMatch(/^\/postcodes\/TT1 ?1AA$/);
+    }
+  });
+
+  it('is looked up as the outcode when that is all there is', async () => {
+    for (const text of ['Testtown TT1', 'Testtown, TT1', 'TT1 Testtown']) {
+      const { postcodes, calls } = answers();
+      await postcodes.lookup(text);
+      expect(calls[0]?.pathname, text).toBe('/outcodes/TT1');
+    }
+  });
+
+  it('does not take a road number for an outcode', async () => {
+    for (const text of ['M1 junction 21', 'services on the M6', 'near the A1']) {
+      const { postcodes, calls } = answers();
+      const error = await failure(postcodes.lookup(text));
+      expect(
+        calls.filter((url) => !url.pathname.startsWith('/places')),
+        text,
+      ).toEqual([]);
+      expect(error.kind, text).not.toBe('upstream');
+    }
+  });
+});
+
 describe('postcodes.io faults', () => {
   const queries = ['TT1 1AA', 'TT1', 'Testtown'];
 

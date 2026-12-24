@@ -9,6 +9,13 @@ const CACHE_MAX = 2_000;
 
 const FULL_POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/;
 const OUTCODE = /^[A-Z]{1,2}\d[A-Z\d]?$/;
+/** A postcode inside other words: "Testtown TT1 1AA", "TT1 1AA, Testtown". */
+const POSTCODE_WITHIN = /(?<![A-Z\d])[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}(?![A-Z\d])/;
+/** An outcode before or after a place name: "Testtown TT1", "TT1, Testtown". */
+const OUTCODE_AT_END = /^(.+?)[ ,]+([A-Z]{1,2}\d[A-Z\d]?)$/;
+const OUTCODE_AT_START = /^([A-Z]{1,2}\d[A-Z\d]?)[ ,]+(.+)$/;
+/** Words that make "M1" a road, not the Manchester outcode: "services on the M1". */
+const ROAD_WORDS = /\b(ON|THE|NEAR|JUNCTION|JCT|SERVICES|MOTORWAY|ROAD)\b/;
 const PLACE_NAME = /^[\p{L}][\p{L} .'-]{1,58}$/u;
 /** postcodes.io's most: "York" alone matches several places, and the city need not come first. */
 const PLACES_LIMIT = 100;
@@ -20,6 +27,8 @@ export interface Place {
   label: string;
   /** Full postcode or outcode, when known (gives the postcode area for history). */
   postcode?: string;
+  /** Said with the answer when the place was a guess: other places share the name, or none has it. */
+  note?: string;
 }
 
 /** Why a location couldn't be used. Messages are ours and say what to send instead. */
@@ -76,14 +85,19 @@ export class Postcodes {
     this.#now = options.now ?? Date.now;
   }
 
-  /** A full postcode ("TT1 1AA"), outcode ("TT1") or place ("York", "York, North Yorkshire"). */
+  /**
+   * A full postcode ("TT1 1AA"), outcode ("TT1") or place ("York", "York, North Yorkshire"), or a
+   * place with its postcode ("Testtown TT1 1AA").
+   */
   async lookup(query: string): Promise<Place> {
-    const text = query.trim().replace(/\s+/g, ' ');
-    const upper = text.toUpperCase();
-    const [name = '', ...areas] = text.split(',').map((part) => part.trim());
-    const key = upper;
+    const typed = query.trim().replace(/\s+/g, ' ');
+    const key = typed.toUpperCase();
     const hit = this.#cache.get(key);
     if (hit !== undefined && hit.expires > this.#now()) return hit.place;
+    // A postcode says more than the town written beside it, so it wins.
+    const text = postcodeWithin(key) ?? typed;
+    const upper = text.toUpperCase();
+    const [name = '', ...areas] = text.split(',').map((part) => part.trim());
 
     let place: Place | undefined;
     if (FULL_POSTCODE.test(upper)) {
@@ -106,13 +120,14 @@ export class Postcodes {
       const raw = this.#parse(Result(z.array(z.unknown())), body).result ?? [];
       const results = raw.flatMap((p) => PlaceResult.safeParse(p).data ?? []);
       if (raw.length > 0 && results.length === 0) throw this.#unreadable();
-      const r = choosePlace(results, name, areas);
+      const { place: r, note } = choosePlace(results, name, areas);
       if (r?.latitude != null && r.longitude != null) {
         place = {
           lat: r.latitude,
           lon: r.longitude,
           label: placeLabel(r),
           ...(r.outcode == null ? {} : { postcode: r.outcode }),
+          ...(note === undefined ? {} : { note }),
         };
       }
     } else {
@@ -186,6 +201,20 @@ function notAnswering(): LocationError {
   );
 }
 
+/** The postcode or outcode in text that has other words too, or undefined. */
+function postcodeWithin(upper: string): string | undefined {
+  if (FULL_POSTCODE.test(upper) || OUTCODE.test(upper)) return undefined;
+  const full = POSTCODE_WITHIN.exec(upper)?.[0];
+  if (full !== undefined) return full;
+  const [, rest, outcode] = OUTCODE_AT_END.exec(upper) ?? [];
+  const [, firstOutcode, firstRest] = OUTCODE_AT_START.exec(upper) ?? [];
+  const words = rest ?? firstRest;
+  if (words === undefined || ROAD_WORDS.test(words) || !/^[\p{L} .,'-]+$/u.test(words)) {
+    return undefined;
+  }
+  return outcode ?? firstOutcode;
+}
+
 function placeLabel(p: PlaceRecord): string {
   const where = p.county_unitary ?? p.region;
   return where == null ? p.name_1 : `${p.name_1}, ${where}`;
@@ -235,7 +264,7 @@ function choosePlace(
   results: readonly PlaceRecord[],
   name: string,
   areas: readonly string[],
-): PlaceRecord | undefined {
+): { place: PlaceRecord | undefined; note?: string } {
   const wanted = words(name);
   const size = (p: PlaceRecord) => {
     const i = SIZES.indexOf(p.local_type?.toLowerCase() ?? '');
@@ -251,19 +280,35 @@ function choosePlace(
   const others = located.filter((p) => !isNamed(p));
 
   const wantedAreas = areas.map(words).filter((area) => area !== '' && !WHOLE_UK.has(area));
-  if (wantedAreas.length === 0) return named[0] ?? others[0];
+  if (wantedAreas.length === 0) {
+    const place = named[0] ?? others[0];
+    if (place === undefined) return { place };
+    const label = placeLabel(place);
+    if (named.length === 0) {
+      return { place, note: `No place is called exactly "${name}": this is the closest match.` };
+    }
+    // Same name and as big: nothing says which one was meant, so say which this is.
+    const alike = named.filter((p) => size(p) === size(place)).map(placeLabel);
+    const also = [...new Set(alike)].filter((other) => other !== label).slice(0, 4);
+    return also.length === 0
+      ? { place }
+      : {
+          place,
+          note: `More than one place has this name. If this is the wrong one, send one of these or a postcode: ${also.join('; ')}.`,
+        };
+  }
   for (const group of [named, others]) {
     const fitting = group
       .map((p) => ({ p, fits: wantedAreas.map((area) => areaFit(p, area)) }))
       .filter(({ fits }) => !fits.includes(0))
       .map(({ p, fits }) => ({ p, fit: fits.reduce((sum, fit) => sum + fit, 0) }))
       .sort((a, b) => b.fit - a.fit);
-    if (fitting[0] !== undefined) return fitting[0].p;
+    if (fitting[0] !== undefined) return { place: fitting[0].p };
   }
   // "Reading, Berkshire": the open data knows only today's authorities, but there is one Reading.
-  if (named.length === 1) return named[0];
+  if (named.length === 1) return { place: named[0] };
   const choices = [...new Set((named.length > 0 ? named : others).map(placeLabel))].slice(0, 5);
-  if (choices.length === 0) return undefined;
+  if (choices.length === 0) return { place: undefined };
   throw new LocationError(
     'not_found',
     `Could not tell which place that is. Send one of these, a postcode, or lat and lon: ${choices.join('; ')}.`,

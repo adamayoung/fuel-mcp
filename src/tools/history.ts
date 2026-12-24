@@ -23,6 +23,11 @@ import type { ToolModule } from './types.js';
 const DAY = 24 * 60 * 60_000;
 /** Most forecourts an area history reads, nearest first: one table query each. */
 const MAX_AREA_STATIONS = 40;
+/**
+ * An area history starts on the day this share of its forecourts have a known price; with fewer
+ * than ten forecourts that is all of them.
+ */
+const COHORT_SHARE = 0.9;
 
 export const historyTools: ToolModule = {
   name: 'history',
@@ -35,10 +40,10 @@ export const historyTools: ToolModule = {
           'How prices have moved. With stationId: every price change at that forecourt for one ' +
           'fuel. With a place: the daily lowest, median and highest closing price ' +
           `across the forecourts within radiusMiles (the nearest ${MAX_AREA_STATIONS} at most; ` +
-          'only days on which all of them have a known price), ' +
+          'from the day nearly all of them have a known price), ' +
           'the lowest and highest price at any time that day (intradayLowPpl, intradayHighPpl), ' +
-          "how many changed price during each day, even if they changed back, and today's UK " +
-          'median. Answers "has diesel gone up this week?" or "is the Tesco cheaper than last ' +
+          'how many changed price during each day, even if they changed back, and the UK median ' +
+          'for each day (ukMedianPpl) to compare the local trend with. Answers "has diesel gone up this week?" or "is the Tesco cheaper than last ' +
           'month?". History starts when this server started recording, so early on it is short.',
         inputSchema: z.object({
           stationId: STATION_ID.optional().describe(
@@ -77,6 +82,10 @@ export const historyTools: ToolModule = {
               new Date(sinceMs).toISOString(),
             );
             const current = data.pricesFor(station.id)[fuel];
+            const emptyNote =
+              current === undefined
+                ? `This forecourt does not report ${fuelLabel(fuel)}. get_station lists the fuels it sells.`
+                : `No price changes recorded for ${fuelLabel(fuel)} here in ${args.days} days: the current price has held since before then.`;
             return jsonResult(
               {
                 station: stationSummary(context, station),
@@ -98,11 +107,7 @@ export const historyTools: ToolModule = {
                         changePpl: round1(row.ppl - row.previousPpl),
                       }),
                 })),
-                ...(rows.length === 0
-                  ? {
-                      note: `No price changes recorded for ${fuelLabel(fuel)} here in ${args.days} days.`,
-                    }
-                  : {}),
+                ...(rows.length === 0 ? { note: emptyNote } : {}),
                 ...envelope(context, data),
               },
               { mode: 'station', rows: rows.length, days: args.days },
@@ -112,28 +117,44 @@ export const historyTools: ToolModule = {
           const location = await resolveLocation(context, args);
           // The nearest forecourts selling this fuel. Each one's change rows rebuild its prices
           // for each day; the first row recorded for a forecourt is its price since then.
+          // Temporarily closed forecourts are left out, as in get_area_prices, so today's row
+          // matches what that tool says.
           const inRadius = stationsNear(data, location.lat, location.lon, args.radiusMiles).filter(
-            ({ station }) => data.pricesFor(station.id)[fuel] !== undefined,
+            ({ station }) =>
+              station.temporarilyClosed !== true && data.pricesFor(station.id)[fuel] !== undefined,
           );
           const near = inRadius.slice(0, MAX_AREA_STATIONS);
           const sinceDay = londonParts(sinceMs).day;
           const today = londonParts(context.now()).day;
-          const fetched = await Promise.all(
-            near.map(({ station }) => history.stationChanges(station.id, fuel, '')),
-          );
-          // Only forecourts with a recorded price, and only days on which every one of them has a
-          // known price. Otherwise a forecourt joining the series (its first record is its latest
-          // change) moves the median when no price changed.
-          const perStation = fetched.filter((rows) => rows.length > 0);
-          const firstKnown = perStation
-            .map((rows) => firstDay(rows))
-            .filter((day): day is string => day !== undefined)
-            .sort();
-          const completeFrom = firstKnown[firstKnown.length - 1];
-          const days =
-            completeFrom === undefined
-              ? []
-              : dayRange(completeFrom > sinceDay ? completeFrom : sinceDay, today);
+          const [fetched, ukRows] = await Promise.all([
+            Promise.all(near.map(({ station }) => history.stationChanges(station.id, fuel, ''))),
+            history.dailyStats('UK', fuel, sinceDay),
+          ]);
+          const ukByDay = new Map(ukRows.map((row) => [row.day, row.medianPpl]));
+          // Every day covers the same forecourts, each with a known price. Otherwise a forecourt
+          // joining the series (its first record is its latest change) moves the median when no
+          // price changed. The series starts on the day nearly all of them are known, and the few
+          // first recorded after that are left out: one new forecourt must not cut the history of
+          // a whole area down to its own.
+          const known = fetched.flatMap((rows) => {
+            const first = firstDay(rows);
+            return first === undefined ? [] : [{ rows, first }];
+          });
+          const firstKnown = known.map(({ first }) => first).sort();
+          const nearlyAll = firstKnown[Math.ceil(firstKnown.length * COHORT_SHARE) - 1];
+          const completeFrom =
+            nearlyAll === undefined ? undefined : nearlyAll > sinceDay ? nearlyAll : sinceDay;
+          const perStation = known
+            .filter(({ first }) => completeFrom !== undefined && first <= completeFrom)
+            .map(({ rows }) => rows);
+          const days = completeFrom === undefined ? [] : dayRange(completeFrom, today);
+          const ukNow = summarise(
+            data.stations.flatMap((station) => {
+              const price = data.pricesFor(station.id)[fuel];
+              return price === undefined || station.temporarilyClosed === true ? [] : [price.ppl];
+            }),
+          )?.medianPpl;
+          const ukMedian = (day: string) => (day === today ? ukNow : ukByDay.get(day));
           const pricesByStation = perStation.map((rows) => dailyPrices(rows, days));
           const daily = days.flatMap((day, i) => {
             const prices = pricesByStation
@@ -153,21 +174,18 @@ export const historyTools: ToolModule = {
                 // How many forecourts changed price during the day, even if they changed back: 0
                 // means any move in the figures above is not a price change. Not known on the day
                 // the last forecourt's first price was recorded.
-                ...(day === completeFrom
+                ...(day === nearlyAll
                   ? {}
                   : { stationsChanged: prices.filter((price) => price.changed).length }),
+                // The UK median at the end of that day, as the collector recorded it; today's is
+                // the live one.
+                ...(ukMedian(day) === undefined ? {} : { ukMedianPpl: ukMedian(day) }),
               },
             ];
           });
-          const ukNow = summarise(
-            data.stations.flatMap((station) => {
-              const price = data.pricesFor(station.id)[fuel];
-              return price === undefined || station.temporarilyClosed === true ? [] : [price.ppl];
-            }),
-          )?.medianPpl;
           const partial =
             completeFrom !== undefined && completeFrom > sinceDay
-              ? `Starts ${completeFrom}: before that, not every forecourt here had a known price, and a forecourt joining the figures would look like a price change.`
+              ? `Starts ${completeFrom}: before that, too few forecourts here had a known price, and a forecourt joining the figures would look like a price change.`
               : undefined;
           const capped =
             inRadius.length > near.length
@@ -195,11 +213,11 @@ export const historyTools: ToolModule = {
                   }
                 : {
                     note: [
-                      'Each day covers the same forecourts; the last day is today so far. minPpl, medianPpl and maxPpl are closing prices. intradayLowPpl and intradayHighPpl are the lowest and highest price at any time that day, including prices carried over from the day before. stationsChanged counts forecourts that changed price during the day, even if they changed back.',
+                      'Each day covers the same forecourts; the last day is today so far. ukMedianPpl is the UK median for that day, where recorded. minPpl, medianPpl and maxPpl are closing prices. intradayLowPpl and intradayHighPpl are the lowest and highest price at any time that day, including prices carried over from the day before. stationsChanged counts forecourts that changed price during the day, even if they changed back.',
                       capped,
                       partial,
                       excluded > 0
-                        ? `${excluded} forecourt(s) nearby have no recorded history yet and are left out.`
+                        ? `${excluded} forecourt(s) nearby have no recorded history, or only from a later day, and are left out.`
                         : undefined,
                     ]
                       .filter((x) => x !== undefined)

@@ -28,6 +28,18 @@ describe('resolveFuel', () => {
     expect(resolveFuel('b7_premium')).toBe('B7_PREMIUM');
     expect(resolveFuel('B7 standard')).toBe('B7_STANDARD');
     expect(resolveFuel('lpg')).toBeUndefined();
+    expect(resolveFuel('premium')).toBeUndefined();
+  });
+
+  it('takes our own labels and names that carry the grade', () => {
+    expect(resolveFuel('Diesel (B7)')).toBe('B7_STANDARD');
+    expect(resolveFuel('Unleaded petrol (E10)')).toBe('E10');
+    expect(resolveFuel('unleaded petrol')).toBe('E10');
+    expect(resolveFuel('Super Unleaded (E5)')).toBe('E5');
+    expect(resolveFuel('Premium diesel')).toBe('B7_PREMIUM');
+    expect(resolveFuel('premium B7')).toBe('B7_PREMIUM');
+    expect(resolveFuel('HVO renewable diesel')).toBe('HVO');
+    expect(resolveFuel('E5 or E10')).toBeUndefined();
   });
 });
 

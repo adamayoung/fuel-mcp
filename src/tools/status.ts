@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { STALE_AFTER_MS } from '../fuel/store.js';
 import { londonIso } from '../fuel/time.js';
 import { jsonResult, READ_ONLY, runTool } from './result.js';
 import { ATTRIBUTION, REPORT_DISCREPANCY_URL } from './shared.js';
@@ -14,7 +15,8 @@ export const statusTools: ToolModule = {
         description:
           'How fresh the fuel price data is: when it was last refreshed from Fuel Finder, how ' +
           'many forecourts and prices it holds, and whether the last refresh worked. Use it when ' +
-          'prices look wrong or out of date. Calls nothing upstream.',
+          'prices look wrong or out of date: dataAgeMinutes is how old the data is, and stale is ' +
+          'true when refreshes have been missed. Calls nothing upstream.',
         inputSchema: z.object({}),
         annotations: READ_ONLY,
       },
@@ -32,11 +34,19 @@ export const statusTools: ToolModule = {
             };
           }
           const collector = status.collector;
+          // The assistant can't be trusted to know the time, so the age is worked out here.
+          const now = context.now();
+          const generated = Date.parse(status.generatedAt ?? '');
+          const age = Number.isFinite(generated) ? Math.max(0, now - generated) : undefined;
           return Promise.resolve(
             jsonResult({
               loaded: status.loaded,
               ...(status.loaded ? {} : { warming: true }),
+              now: londonIso(new Date(now).toISOString()),
               asOf: londonIso(status.generatedAt),
+              ...(age === undefined
+                ? {}
+                : { dataAgeMinutes: Math.round(age / 60_000), stale: age > STALE_AFTER_MS }),
               lastFullResync: londonIso(status.lastFullAt),
               lastCheckedStorage: londonIso(status.lastCheckAt),
               ...counts,

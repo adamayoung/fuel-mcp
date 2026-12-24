@@ -73,10 +73,22 @@ describe('get_data_status', () => {
     expect(data).toMatchObject({
       loaded: true,
       asOf: '2026-12-09T11:55:00+00:00',
+      dataAgeMinutes: 5,
+      stale: false,
       stationCount: 4,
       pricedStationCount: 4,
     });
     expect(t.postcodes.calls).toEqual([]);
+  });
+
+  it('says the data is stale once refreshes have been missed', async () => {
+    const t = await connect({ now: Date.parse('2026-12-09T12:30:00Z') });
+    const { data } = await t.call('get_data_status');
+    expect(data).toMatchObject({
+      now: '2026-12-09T12:30:00+00:00',
+      dataAgeMinutes: 35,
+      stale: true,
+    });
   });
 
   it('says it is warming up before the first snapshot', async () => {

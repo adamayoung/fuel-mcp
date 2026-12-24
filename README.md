@@ -48,11 +48,13 @@ MCP clients ──OAuth──> fuel-mcp (App Service container) <─────
 Places are a postcode, outcode, town name or `lat`/`lon`. The server has no home location: the
 assistant passes where the user is (their home or current location), and asks if it doesn't
 know. Every tool that searches an area defaults to a 5-mile radius (`radiusMiles`,
-up to 25). Area price history is rebuilt from the change rows of the forecourts in that radius, and only
-covers days on which all of them have a known price. `minPpl`, `medianPpl` and `maxPpl` are closing
+up to 25). Area price history is rebuilt from the change rows of the forecourts in that radius, and
+starts on the day nearly all of them (nine in ten) have a known price; the few first recorded later
+are left out, so every day covers the same forecourts. `minPpl`, `medianPpl` and `maxPpl` are closing
 prices; `intradayLowPpl` and `intradayHighPpl` are the lowest and highest at any time that day.
 `stationsChanged` counts forecourts that changed price during the day, even if they changed back.
-The UK median is today's (`ukMedianPplNow`). Fuels are codes (`E10`, `E5`, `B7_STANDARD`, `B7_PREMIUM`, `B10`, `HVO`) or
+Each day also has the UK median the collector recorded for it (`ukMedianPpl`), and the answer has
+today's (`ukMedianPplNow`). `get_data_status` gives `dataAgeMinutes` and `stale` (over 20 minutes old). Fuels are codes (`E10`, `E5`, `B7_STANDARD`, `B7_PREMIUM`, `B10`, `HVO`) or
 names (petrol, diesel, super unleaded); the default is `DEFAULT_FUEL` (E10).
 
 Every answer carries `asOf`, the licence `attribution` and a `reportDiscrepancyUrl`, as the Fuel

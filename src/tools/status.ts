@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { londonIso } from '../fuel/time.js';
 import { jsonResult, READ_ONLY, runTool } from './result.js';
 import { ATTRIBUTION, REPORT_DISCREPANCY_URL } from './shared.js';
@@ -14,7 +15,7 @@ export const statusTools: ToolModule = {
           'How fresh the fuel price data is: when it was last refreshed from Fuel Finder, how ' +
           'many forecourts and prices it holds, and whether the last refresh worked. Use it when ' +
           'prices look wrong or out of date. Calls nothing upstream.',
-        inputSchema: {},
+        inputSchema: z.object({}),
         annotations: READ_ONLY,
       },
       () =>

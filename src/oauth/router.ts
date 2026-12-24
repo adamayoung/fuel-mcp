@@ -1,8 +1,4 @@
-import { metadataHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/metadata.js';
-import {
-  createOAuthMetadata,
-  mcpAuthRouter,
-} from '@modelcontextprotocol/sdk/server/auth/router.js';
+import { mcpAuthRouter, metadataHandler } from '@modelcontextprotocol/server-legacy/auth';
 import express, { type Request, type RequestHandler, type Response, Router } from 'express';
 import { z } from 'zod';
 import { auditAuth } from '../audit/audit.js';
@@ -68,20 +64,14 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     validate: false,
   });
 
-  const metadata = createOAuthMetadata({ provider, issuerUrl: issuer });
-
   const router = Router();
-  // RFC 9207: we send `iss` on every authorization response (see withIssuer), and say so. ChatGPT
-  // only uses its stable callback URL for servers that do. Served ahead of the SDK's copy.
-  router.use(
-    '/.well-known/oauth-authorization-server',
-    metadataHandler({ ...metadata, authorization_response_iss_parameter_supported: true }),
-  );
-  router.use('/authorize', withIssuer(issuer.href));
   router.use('/token', basicClientAuth);
   const loginDeps: LoginDeps = { provider, passphrase, limiter, logger, issuer };
   const form = express.urlencoded({ extended: false, limit: '16kb' });
   router.post('/login', form, loginHandler(loginDeps));
+  // RFC 9207: the SDK adds `iss` to /authorize's redirects and says so in the metadata, which
+  // ChatGPT needs before it uses its stable callback URL. /login's redirect is ours: issueCode
+  // adds `iss` there.
   router.use(
     mcpAuthRouter({
       provider,
@@ -98,7 +88,7 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     '/.well-known/oauth-protected-resource',
     metadataHandler({
       resource: resource.href,
-      authorization_servers: [metadata.issuer],
+      authorization_servers: [issuer.href],
       resource_name: RESOURCE_NAME,
     }),
   );
@@ -107,25 +97,6 @@ export function createOAuthServer(options: OAuthServerOptions): OAuthServer {
     router,
     provider,
     resourceMetadataUrl: new URL('/.well-known/oauth-protected-resource/mcp', issuer).href,
-  };
-}
-
-/**
- * The SDK's /authorize sends error redirects without `iss`. RFC 9207 wants it on every response,
- * so add it to any redirect that lacks it.
- */
-function withIssuer(issuer: string): RequestHandler {
-  return (_req, res, next) => {
-    const redirect = res.redirect.bind(res) as (status: number, url: string) => void;
-    res.redirect = ((status: number, url: string) => {
-      if (URL.canParse(url)) {
-        const target = new URL(url);
-        if (!target.searchParams.has('iss')) target.searchParams.set('iss', issuer);
-        url = target.href;
-      }
-      redirect(status, url);
-    }) as Response['redirect'];
-    next();
   };
 }
 

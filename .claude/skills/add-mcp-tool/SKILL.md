@@ -50,7 +50,11 @@ server.registerTool(
     description:
       'What it returns. Answers "example question?" and "another one?". ' +
       'Not for <neighbouring case> (use <sibling_tool>).',
-    inputSchema: { ...locationInput, fuel: fuelInput.optional(), radiusMiles: radiusInput },
+    inputSchema: z.object({
+      ...locationInput,
+      fuel: fuelInput.optional(),
+      radiusMiles: radiusInput,
+    }),
     annotations: READ_ONLY,
   },
   (args) =>

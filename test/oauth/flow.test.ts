@@ -182,6 +182,8 @@ describe('OAuth sign-in with the passphrase', () => {
     expect(location.origin + location.pathname).toBe(CLAUDE);
     expect(location.searchParams.get('error')).toBe('invalid_request');
     expect(location.searchParams.get('state')).toBe(state);
+    // RFC 9207: on error redirects too.
+    expect(location.searchParams.get('iss')).toBe(`${BASE}/`);
   });
 
   it.each([
@@ -252,6 +254,35 @@ describe('OAuth sign-in with the passphrase', () => {
     expect(refused.body.error).toBe('invalid_grant');
   });
 
+  it.each([
+    ['a forged refresh token', { grant_type: 'refresh_token', refresh_token: 'forged' }],
+    ['a forged code', { grant_type: 'authorization_code', code: 'forged', code_verifier: 'x' }],
+  ])('answers %s with invalid_grant, not a server error', async (_name, form) => {
+    const s = setup();
+    const { client } = await start(s);
+    const res = await request(s.app)
+      .post('/token')
+      .type('form')
+      .send({ client_id: client, ...form });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('invalid_grant');
+  });
+
+  it('refuses a wrong code verifier', async () => {
+    const s = setup();
+    const started = await start(s);
+    const back = await login(s, started.request, PASSPHRASE);
+    const code = new URL(back.headers.location as string).searchParams.get('code');
+    const res = await request(s.app).post('/token').type('form').send({
+      grant_type: 'authorization_code',
+      client_id: started.client,
+      code,
+      code_verifier: pkce().verifier,
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('invalid_grant');
+  });
+
   it('challenges /mcp without a token', async () => {
     const s = setup();
     const res = await request(s.app).post('/mcp').set(MCP_HEADERS).send(rpc('tools/list'));
@@ -298,6 +329,67 @@ describe('Other OAuth clients (ChatGPT, Muse)', () => {
       .set('Authorization', `Basic ${Buffer.from(`${started.client}:unused`).toString('base64')}`)
       .send({ grant_type: 'authorization_code', code, code_verifier: started.verifier });
     expect(res.status).toBe(200);
+  });
+});
+
+describe('MCP over HTTP', () => {
+  async function connected() {
+    const s = setup();
+    const token = (await signIn(s)).res.body.access_token as string;
+    const post = (body: object, headers: Record<string, string> = {}) =>
+      request(s.app)
+        .post('/mcp')
+        .set({ ...MCP_HEADERS, Authorization: `Bearer ${token}`, ...headers })
+        .send(body);
+    return { ...s, token, post };
+  }
+
+  it('answers initialize in plain JSON, without a session', async () => {
+    const { post } = await connected();
+    const res = await post(
+      rpc('initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'test', version: '0' },
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('application/json');
+    expect(res.headers['mcp-session-id']).toBeUndefined();
+    expect(res.body.result.protocolVersion).toBe('2025-06-18');
+    expect(res.body.result.serverInfo.name).toBe('fuel-mcp');
+  });
+
+  it('calls a tool with and without arguments', async () => {
+    const { post, lines } = await connected();
+    for (const params of [
+      { name: 'get_data_status' },
+      { name: 'get_cheapest_fuel', arguments: { postcode: 'TT1 1AA' } },
+    ]) {
+      const res = await post(rpc('tools/call', params));
+      expect(res.headers['content-type']).toContain('application/json');
+      expect(res.body.result.isError, params.name).toBeUndefined();
+      expect(res.body.result.structuredContent.attribution).toBeDefined();
+    }
+    const calls = lines.filter((line) => line.includes('"audit":"tool_call"'));
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain('"name":"Claude"');
+  });
+
+  it('answers an unknown tool with a protocol error', async () => {
+    const { post } = await connected();
+    const res = await post(rpc('tools/call', { name: 'nope', arguments: {} }));
+    expect(res.status).toBe(200);
+    expect(res.body.error.code).toBe(-32602);
+  });
+
+  it('has no stream to open and no session to end', async () => {
+    const { app, token } = await connected();
+    for (const method of ['get', 'delete'] as const) {
+      const res = await request(app)[method]('/mcp').set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBe(405);
+      expect(res.headers.allow).toBe('POST');
+    }
   });
 });
 

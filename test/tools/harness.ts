@@ -1,5 +1,4 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { FuelSession } from '../../src/auth/session.js';
 import { type FuelSource, StaticFuelSource } from '../../src/fuel/store.js';
 import type { Snapshot } from '../../src/fuel/types.js';

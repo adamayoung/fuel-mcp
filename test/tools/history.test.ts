@@ -97,6 +97,8 @@ describe('get_price_history', () => {
         maxPpl: 129.9,
         intradayLowPpl: 127.9,
         intradayHighPpl: 129.9,
+        // The UK median the collector recorded for that day.
+        ukMedianPpl: 131,
       },
       {
         date: '2026-12-09',
@@ -107,11 +109,59 @@ describe('get_price_history', () => {
         intradayLowPpl: 127.9,
         intradayHighPpl: 129.9,
         stationsChanged: 0,
+        // Today's is the live one.
+        ukMedianPpl: data.ukMedianPplNow,
       },
     ]);
     expect(data.note).toContain('Starts 2026-12-08');
     expect(data.ukMedianPplNow).toBeTypeOf('number');
     expect(JSON.stringify(data)).not.toContain('99.9');
+  });
+
+  it('says when a forecourt does not sell the fuel, or its price has simply held', async () => {
+    const t = await connect();
+    const unsold = await t.call('get_price_history', { stationId: id(1), fuel: 'HVO' });
+    expect(unsold.data.changes).toEqual([]);
+    expect(unsold.data.current).toBeUndefined();
+    expect(unsold.data.note).toContain('does not report HVO');
+    const held = await t.call('get_price_history', { stationId: id(1), days: 3 });
+    expect(held.data.current.pricePpl).toBe(129.9);
+    expect(held.data.note).toContain('has held since before then');
+  });
+
+  it('leaves out the few forecourts first recorded late, rather than starting at them', async () => {
+    const t = await connect({ snapshot: crowdedSnapshot(10) });
+    await t.history.writeChanges([
+      ...Array.from({ length: 9 }, (_, i) =>
+        changes(i + 1, ['2026-11-20T08:00:00.000Z', 129.9]),
+      ).flat(),
+      // Opened yesterday, far cheaper: it must neither cut the history short nor move it.
+      ...changes(10, ['2026-12-08T08:00:00.000Z', 99.9]),
+    ]);
+    const { data } = await t.call('get_price_history', { postcode: 'TT1 1AA', days: 5 });
+    expect(data.daily).toHaveLength(6);
+    expect(data.daily[0]).toMatchObject({ date: '2026-12-04', stations: 9, stationsChanged: 0 });
+    expect(data.daily.at(-1)).toMatchObject({ date: '2026-12-09', stations: 9, minPpl: 129.9 });
+    expect(data.note).toContain('1 forecourt(s) nearby have no recorded history, or only from');
+    expect(data.note).not.toContain('Starts');
+  });
+
+  it('leaves out temporarily closed forecourts, as get_area_prices does', async () => {
+    const snapshot = crowdedSnapshot(3);
+    const shut = snapshot.stations[id(3)];
+    if (shut !== undefined) shut.temporarilyClosed = true;
+    snapshot.prices[id(3)] = { E10: { ppl: 99.9 } };
+    const t = await connect({ snapshot });
+    await t.history.writeChanges([
+      ...changes(1, ['2026-12-01T08:00:00.000Z', 129.9]),
+      ...changes(2, ['2026-12-01T08:00:00.000Z', 129.9]),
+      ...changes(3, ['2026-12-01T08:00:00.000Z', 99.9]),
+    ]);
+    const { data } = await t.call('get_price_history', { postcode: 'TT1 1AA', days: 2 });
+    expect(data.stationsInRadius).toBe(2);
+    expect(data.daily.at(-1)).toMatchObject({ stations: 2, minPpl: 129.9 });
+    const area = await t.call('get_area_prices', { postcode: 'TT1 1AA', fuel: 'E10' });
+    expect(area.data.fuels[0].minPpl).toBe(129.9);
   });
 
   it('says history is still building', async () => {

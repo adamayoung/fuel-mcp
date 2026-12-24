@@ -1,4 +1,4 @@
-import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/server';
 import { type AuditDetails, annotate, type ErrorClass } from '../audit/audit.js';
 import { FuelDataError } from '../fuel/store.js';
 import { LocationError } from '../location/postcodes.js';

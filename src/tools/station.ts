@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { formatHours } from '../fuel/hours.js';
 import { WEEKDAYS } from '../fuel/types.js';
 import { jsonResult, READ_ONLY, runTool, ToolInputError } from './result.js';
@@ -15,7 +16,7 @@ export const stationTools: ToolModule = {
           'Everything about one forecourt: address, phone, brand, every price with its ' +
           'timestamps, amenities and weekly opening hours. Takes a stationId from ' +
           'get_cheapest_fuel or list_nearby_stations.',
-        inputSchema: { stationId: STATION_ID.describe('The 64-character stationId.') },
+        inputSchema: z.object({ stationId: STATION_ID.describe('The 64-character stationId.') }),
         annotations: READ_ONLY,
       },
       (args) =>

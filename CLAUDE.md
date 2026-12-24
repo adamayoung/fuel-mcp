@@ -2,7 +2,7 @@
 
 Read-only MCP server for UK fuel prices from the government Fuel Finder API, served over the MCP
 Streamable HTTP transport, plus a timer-triggered Azure Function (the collector) that polls Fuel
-Finder and records price history. TypeScript, ESM, Node >= 22, `@modelcontextprotocol/sdk`,
+Finder and records price history. TypeScript, ESM, Node >= 22, `@modelcontextprotocol/server` v2,
 Express 5, zod 4, vitest, `@azure/data-tables`, `@azure/storage-blob`, `@azure/functions` v4.
 Modelled on `adamayoung/tv-mcp` (auth, audit, infra). `README.md` has the user docs,
 `docs/architecture.md` how the pieces fit, `docs/deploy.md` the Azure setup,
@@ -83,7 +83,7 @@ test/            mirrors src; test/tools/harness.ts connects an MCP client in me
 - `server.registerTool('verb_noun', { title, description, inputSchema, annotations: READ_ONLY })`.
   The description says what it answers with example questions and which sibling tool to use
   instead. Reuse `locationInput`, `fuelInput`, `radiusInput` from `src/tools/shared.ts`;
-  `.describe()` and bound every field.
+  wrap the fields in `z.object({...})`, `.describe()` and bound every one.
 - Body is `runTool(context, name, async () => ...)` returning `jsonResult(data, details)`. Throw
   `ToolInputError('invalid' | 'not_found', ...)` for bad input; `runTool` maps every other
   error to our own words. Audit `details` are counts, never places or station ids.

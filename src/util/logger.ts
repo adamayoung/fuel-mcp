@@ -1,3 +1,5 @@
+import type { SdkLogger } from '@modelcontextprotocol/server';
+
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'silent';
 export type LogFields = Record<string, unknown>;
 
@@ -49,4 +51,16 @@ function replacer(_key: string, value: unknown): unknown {
     return { name: value.name, message: value.message };
   }
   return value;
+}
+
+/**
+ * Our logger for the MCP SDK, which writes to the console unless it is given one. Only its message
+ * is kept: the other arguments could hold anything from a request.
+ */
+export function sdkLogger(logger: Logger): SdkLogger {
+  const message = (args: unknown[]) => (typeof args[0] === 'string' ? args[0].slice(0, 300) : '');
+  return {
+    debug: (...args: unknown[]) => logger.debug('mcp sdk', { detail: message(args) }),
+    warn: (...args: unknown[]) => logger.warn('mcp sdk', { detail: message(args) }),
+  };
 }

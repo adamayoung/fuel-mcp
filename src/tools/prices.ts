@@ -35,7 +35,7 @@ export const pricesTools: ToolModule = {
           'petrol in York". Each result shows how it compares with the ' +
           'local median. Use list_nearby_stations for every station nearby, get_area_prices for ' +
           'whether a price is good.',
-        inputSchema: {
+        inputSchema: z.object({
           ...locationInput,
           fuel: fuelInput.optional(),
           radiusMiles: radiusInput,
@@ -50,7 +50,7 @@ export const pricesTools: ToolModule = {
             .max(40)
             .optional()
             .describe('Only forecourts with this amenity, e.g. adblue_pumps, car_wash.'),
-        },
+        }),
         annotations: READ_ONLY,
       },
       (args) =>
@@ -129,11 +129,11 @@ export const pricesTools: ToolModule = {
           'Answers "what petrol stations are near me?" or "how much is fuel at the Tesco in ' +
           'York?" (read the names from the list). Use get_cheapest_fuel to rank by price, ' +
           'get_station for one forecourt in full.',
-        inputSchema: {
+        inputSchema: z.object({
           ...locationInput,
           radiusMiles: radiusInput,
           limit: z.number().int().min(1).max(25).default(10).describe('How many forecourts.'),
-        },
+        }),
         annotations: READ_ONLY,
       },
       (args) =>
@@ -168,11 +168,11 @@ export const pricesTools: ToolModule = {
           'Price spread around a place for each fuel (or one): lowest, quartile, median and ' +
           'highest, with the cheapest forecourt (name, distance and price) and the UK median to compare. Answers "is 139.9p ' +
           'good round here?" or "how do prices here compare with the rest of the UK?".',
-        inputSchema: {
+        inputSchema: z.object({
           ...locationInput,
           fuel: fuelInput.optional().describe('One fuel only (code or name). Default: every fuel.'),
           radiusMiles: radiusInput,
-        },
+        }),
         annotations: READ_ONLY,
       },
       (args) =>

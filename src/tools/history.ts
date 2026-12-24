@@ -40,7 +40,7 @@ export const historyTools: ToolModule = {
           "how many changed price during each day, even if they changed back, and today's UK " +
           'median. Answers "has diesel gone up this week?" or "is the Tesco cheaper than last ' +
           'month?". History starts when this server started recording, so early on it is short.',
-        inputSchema: {
+        inputSchema: z.object({
           stationId: STATION_ID.optional().describe(
             'A forecourt from another tool. Omit for an area.',
           ),
@@ -50,7 +50,7 @@ export const historyTools: ToolModule = {
             `For an area: forecourts within this many miles (default ${DEFAULT_RADIUS_MILES}).`,
           ),
           days: z.number().int().min(1).max(90).default(14).describe('How many days back.'),
-        },
+        }),
         annotations: READ_ONLY,
       },
       (args) =>
